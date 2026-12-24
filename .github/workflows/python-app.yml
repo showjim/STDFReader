@@ -1,4 +1,4 @@
-# Smoke-tests the package across supported Python versions and builds a
+# Smoke-tests the package across supported Python versions and publishes a
 # standalone Windows executable on release tags.
 # For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
 
@@ -8,6 +8,9 @@ on:
   push:
     tags:
       - 'V*'
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -87,5 +90,37 @@ jobs:
       uses: actions/upload-artifact@v5
       with:
         name: STDF_Reader_GUI
-        path: dist/
+        path: dist/STDF_Reader_GUI.exe
+        if-no-files-found: error
         retention-days: 3
+
+  publish-windows:
+    name: Publish Windows executable to GitHub Releases
+    needs: build-exe
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download Windows executable
+      uses: actions/download-artifact@v8
+      with:
+        name: STDF_Reader_GUI
+        path: dist/
+
+    - name: Publish release asset
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        exe=dist/STDF_Reader_GUI.exe
+        test -s "$exe"
+        if ! assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name'); then
+          gh release create "$GITHUB_REF_NAME" "$exe" --verify-tag \
+            --title "STDFReader Beta $GITHUB_REF_NAME" --generate-notes
+        elif ! grep -Fxq "${exe##*/}" <<< "$assets"; then
+          gh release upload "$GITHUB_REF_NAME" "$exe"
+        else
+          echo "${exe##*/} already published for $GITHUB_REF_NAME; skipping upload."
+        fi
