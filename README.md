@@ -101,6 +101,11 @@ This project is available on PyPI as [stdf-reader](https://pypi.org/project/stdf
 
 ## Installation
 
+### Windows GUI (no Python required)
+
+Download `STDF_Reader_GUI_<tag>.zip` from [GitHub Releases](https://github.com/showjim/STDFReader/releases).
+Extract the entire ZIP, then run `STDF_Reader_GUI.exe` inside the `STDF_Reader_GUI` folder. Keep `_internal` beside the executable.
+
 ### Prerequisites
 
 - Python 3.9 or higher
@@ -144,15 +149,15 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Building an Executable (Optional)
+### Building the Windows GUI (Optional)
 
-To create a standalone executable:
+After installing the dependencies, run the same build script as CI from the repository root:
 
-```bash
-pyinstaller STDF_Reader_GUI.spec
+```powershell
+.\compile.bat
 ```
 
-The executable will be located in the `dist/` directory.
+The complete application is in `dist/STDF_Reader_GUI/`. For `V*` tags, CI packages this folder as a ZIP and publishes it to GitHub Releases.
 
 ---
 
