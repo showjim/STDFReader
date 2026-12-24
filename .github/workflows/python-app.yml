@@ -79,12 +79,7 @@ jobs:
       run: python -c "from stdf_reader import gui; app = gui.QApplication([]); assert app.platformName() == 'windows'"
 
     - name: Build executable
-      run: |
-        # echo Add other actions to build,
-        # echo test, and deploy your project.
-        # docker run -v $GITHUB_WORKSPACE:/src cdrx/pyinstaller-windows:latest 'pyinstaller --onefile -w --icon=./img/icon.ico STDF_Reader_GUI.py'
-        # sudo zip -r $GITHUB_WORKSPACE/dist/STDF_Reader_GUI.zip $GITHUB_WORKSPACE/dist/STDF_Reader_GUI.exe
-        pyinstaller --onefile --icon=./img/icon.ico STDF_Reader_GUI.py
+      run: pyinstaller --onefile -w --icon=./img/icon.ico STDF_Reader_GUI.py
 
     - name: Upload artifact
       uses: actions/upload-artifact@v5
