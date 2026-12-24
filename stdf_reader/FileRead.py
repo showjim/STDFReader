@@ -409,6 +409,7 @@ class MyTestResultProfiler:
         self.site_count = 0
         self.site_array = []
         self.test_result_dict = {}
+        self.ftr_occurrences = {}
 
         self.file_nam = self.filename.split('/')[-1]
         self.tester_nam = ''
@@ -450,6 +451,7 @@ class MyTestResultProfiler:
         self.count = 0
         self.site_count = 0
         self.site_array = []
+        self.ftr_occurrences.clear()
         self.test_result_dict = {'FILE_NAM': [], 'TESTER_NAM': [], 'START_T': [], 'PGM_NAM': [],
                                  'JOB_NAM': [], 'LOT_ID': [], 'WAFER_ID': [], 'SITE_NUM': [],
                                  'X_COORD': [], 'Y_COORD': [], 'PART_ID': [], 'RC': [],
@@ -508,6 +510,7 @@ class MyTestResultProfiler:
                 self.reset_flag = False
                 self.site_count = 0
                 self.site_array = []
+                self.ftr_occurrences.clear()
                 # self.all_test_result_pd = self.all_test_result_pd.append(pd.DataFrame(self.test_result_dict))
                 self.test_result_dict = {'FILE_NAM': [], 'TESTER_NAM': [], 'START_T': [], 'PGM_NAM': [],
                                          'JOB_NAM': [], 'LOT_ID': [], 'WAFER_ID': [], 'SITE_NUM': [],
@@ -709,27 +712,30 @@ class MyTestResultProfiler:
 
         # This is the functional test results
         if rectype == V4.ftr:
-            tname_tnumber = str(fields[V4.ftr.TEST_NUM]) + '|' + fields[V4.ftr.TEST_TXT] + '|-1|-1|' + \
-                            fields[V4.ftr.VECT_NAM]
-            if not (tname_tnumber in self.test_result_dict):
-                self.test_result_dict[tname_tnumber] = [None] * self.site_count
-            else:
-                pass
-                # if len(self.test_result_dict[tname_tnumber]) >= self.site_count:
-                #     # print('Duplicate test number found for test: ', tname_tnumber)
-                #     return
-            for i in range(self.site_count):
-                if fields[V4.ftr.SITE_NUM] == self.test_result_dict['SITE_NUM'][i]:
+            site = fields[V4.ftr.SITE_NUM]
+            test_num = fields[V4.ftr.TEST_NUM]
+            test_name = fields[V4.ftr.TEST_TXT] or ''
+            vector_name = fields[V4.ftr.VECT_NAM] or ''
+            identity = (site, test_num, test_name, vector_name)
+            occurrence = self.ftr_occurrences.get(identity, 0) + 1
+            self.ftr_occurrences[identity] = occurrence
+            if occurrence > 1:
+                test_name += f'_Appeared{occurrence}'
+
+            column = f'{test_num}|{test_name}|-1|-1|{vector_name}'
+            if column not in self.test_result_dict:
+                self.test_result_dict[column] = [None] * self.site_count
+            for site_index, site_num in enumerate(self.site_array):
+                if site_num == site:
                     test_flag = fields[V4.ftr.TEST_FLG]
                     if test_flag == 0:
                         ftr_result = '-1'
+                    elif test_flag & 0b1:
+                        ftr_result = '0(A)'
                     else:
-                        if test_flag & 0b1 == 1:
-                            ftr_result = '0(A)'
-                        else:
-                            ftr_result = '0(F)'
+                        ftr_result = '0(F)'
 
-                    self.test_result_dict[tname_tnumber][i] = ftr_result
+                    self.test_result_dict[column][site_index] = ftr_result
 
         if rectype == V4.eps:
             self.reset_flag = True
