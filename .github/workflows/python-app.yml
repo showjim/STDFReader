@@ -71,6 +71,10 @@ jobs:
         stdf-reader --help
         python -c "from stdf_reader import __version__; print(__version__)"
 
+    - name: Smoke test Windows Qt startup
+      timeout-minutes: 2
+      run: python -c "from stdf_reader import gui; app = gui.QApplication([]); assert app.platformName() == 'windows'"
+
     - name: Build executable
       run: |
         # echo Add other actions to build,

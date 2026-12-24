@@ -39,7 +39,7 @@ dependencies = [
 
 [project.optional-dependencies]
 gui = [
-    "PyQt5>=5.15",
+    "PyQt5>=5.15,!=5.15.12",
     "qtawesome>=1.2",
 ]
 dev = [

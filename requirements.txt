@@ -1,4 +1,4 @@
-PyQt5~=5.15.7
+PyQt5~=5.15.7,!=5.15.12
 numpy~=2.4.4
 pandas~=3.0.2
 xlsxwriter~=3.0.3
