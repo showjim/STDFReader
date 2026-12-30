@@ -8,12 +8,14 @@ import contextlib
 import csv
 import logging
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-from PySide6.QtCore import Qt, QSize, QUrl, QMimeData
+from PySide6.QtCore import Qt, QSize, QUrl, QMimeData, QPoint
+from PySide6.QtTest import QTest
 
 from stdf_reader import Threads, gui
 
@@ -426,7 +428,7 @@ def test_p0_csv_load_and_paths(app, window):
 
         window.file_paths = [csv_path]
         window.file_path = csv_path
-        window.cherry_pick_toggled = False
+        window.cherry_pick_toggle.setChecked(False)
         assert window.process_csv_file() is True, \
             "valid CSV should make process_csv_file return True"
         assert not window.df_csv.empty
@@ -436,14 +438,14 @@ def test_p0_csv_load_and_paths(app, window):
         with patched_attr(gui.QMessageBox, "information",
                           staticmethod(lambda *a, **k: popups.append(a))):
             window.file_paths = [csv_path, csv_path]
-            window.cherry_pick_toggled = True
+            window.cherry_pick_toggle.setChecked(True)
             window.selected_site_line_edit.setText("0, not-an-int")
             try:
                 assert window.process_csv_file() is False, \
                     "invalid site list should return False"
                 assert popups, "invalid site list should show an error message"
             finally:
-                window.cherry_pick_toggled = False
+                window.cherry_pick_toggle.setChecked(False)
                 window.selected_site_line_edit.clear()
 
         # Failed load through open_text must not enable downstream actions.
@@ -1227,6 +1229,326 @@ def test_p3_cleanup_and_explicit_imports():
         assert hasattr(gui, exported), f"missing gui export: {exported}"
 
 
+def test_final_close_during_active_tasks(app):
+    FakeQSettings.store.clear()
+    FakeQSettings.writes.clear()
+    saved_settings_cls = gui.QSettings
+    saved_information = gui.QMessageBox.information
+    saved_critical = gui.QMessageBox.critical
+    gui.QSettings = FakeQSettings
+    gui.QMessageBox.information = staticmethod(lambda *a, **k: None)
+    gui.QMessageBox.critical = staticmethod(lambda *a, **k: None)
+    saved_retries = Threads.PDF_WRITE_MAX_RETRIES
+    saved_interval = Threads.PDF_WRITE_RETRY_INTERVAL
+    windows = []
+    release = threading.Event()
+    retry_task = None
+    try:
+        first = gui.Application()
+        windows.append(first)
+        started = threading.Event()
+
+        def _work(cb):
+            started.set()
+            assert release.wait(5)
+            cb(50)
+            return "done"
+
+        task = Threads.FuncThread(_work)
+        task.notify_progress_bar.connect(first.on_progress)
+        button = gui.QPushButton("busy")
+        button.setEnabled(True)
+        first._start_task(task, [button])
+        assert started.wait(3), "background func did not start"
+        FakeQSettings.writes.clear()
+        assert first.close() is False, "close must wait for an active worker"
+        assert getattr(first, "_close_pending", False) is True
+        assert not first.isVisible()
+        assert FakeQSettings.writes == [], \
+            "preferences must only save after the worker stops"
+        release.set()
+        assert wait_until(
+            app,
+            lambda: not getattr(first, "_close_pending", False)
+            and not first._active_threads, 5), "deferred close did not complete"
+        app.processEvents()
+        assert any(k == "window/geometry" for k, _ in FakeQSettings.writes), \
+            FakeQSettings.writes
+
+        initial_attempt = threading.Event()
+
+        class _LockedPdf:
+            def write(self, path):
+                initial_attempt.set()
+                raise PermissionError("locked")
+
+        class _RetryThread(Threads.PdfWriterThread):
+            def __init__(self, pdf):
+                super().__init__(
+                    file_path="/tmp/out", all_data=None, ptr_data=[],
+                    number_of_sites=0, selected_tests=[], limits_toggled=False,
+                    list_of_test_numbers=[], site_list=[], group_by_file=False)
+                self.pdf = pdf
+                self.result = None
+
+            def run(self):
+                self.result = self._write_with_retry(self.pdf, "/tmp/out.pdf")
+
+        Threads.PDF_WRITE_MAX_RETRIES = 100
+        Threads.PDF_WRITE_RETRY_INTERVAL = 0.01
+        second = gui.Application()
+        windows.append(second)
+        retry_task = _RetryThread(_LockedPdf())
+        retry_button = gui.QPushButton("retry")
+        retry_button.setEnabled(True)
+        second._start_task(retry_task, [retry_button])
+        assert initial_attempt.wait(3), "PDF retry worker did not start"
+        FakeQSettings.writes.clear()
+        assert second.close() is False, "close must wait for PDF retry worker"
+        assert getattr(second, "_close_pending", False) is True
+        assert wait_until(
+            app,
+            lambda: not getattr(second, "_close_pending", False)
+            and not second._active_threads, 5), "PDF retry close did not complete"
+        app.processEvents()
+        assert retry_task.result is False, retry_task.result
+        assert any(k == "window/geometry" for k, _ in FakeQSettings.writes)
+    finally:
+        release.set()
+        if retry_task is not None:
+            try:
+                retry_task.requestInterruption()
+                retry_task.wait(2000)
+            except RuntimeError:
+                pass
+        for window_ in windows:
+            if getattr(window_, "_close_pending", False):
+                window_._close_pending = False
+            try:
+                window_.close()
+            except Exception:
+                pass
+        app.processEvents()
+        Threads.PDF_WRITE_MAX_RETRIES = saved_retries
+        Threads.PDF_WRITE_RETRY_INTERVAL = saved_interval
+        gui.QMessageBox.information = saved_information
+        gui.QMessageBox.critical = saved_critical
+        gui.QSettings = saved_settings_cls
+        FakeQSettings.store.clear()
+        FakeQSettings.writes.clear()
+
+
+def test_final_clean_exit_subprocess():
+    """Closing during an active worker must exit cleanly (no QThread abort)."""
+    script = """
+import sys, threading
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QPushButton
+from stdf_reader import Threads, gui
+app = gui.QApplication([])
+w = gui.Application(restore_settings=False)
+started = threading.Event()
+release = threading.Event()
+def work(cb):
+    started.set()
+    release.wait(5)
+    return 'done'
+def start_work():
+    task = Threads.FuncThread(work)
+    task.notify_progress_bar.connect(w.on_progress)
+    btn = QPushButton('busy')
+    btn.setEnabled(True)
+    w._start_task(task, [btn])
+QTimer.singleShot(50, start_work)
+QTimer.singleShot(150, w.close)
+QTimer.singleShot(400, release.set)
+QTimer.singleShot(5000, app.quit)
+rc = app.exec()
+print('RETURN_CODE', rc, 'PENDING', getattr(w, '_close_pending', None))
+sys.exit(rc if not getattr(w, '_close_pending', False) else 2)
+"""
+    env = dict(os.environ)
+    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    proc = subprocess.run(
+        [sys.executable, "-c", script], cwd=root, env=env,
+        capture_output=True, text=True, timeout=20)
+    assert proc.returncode == 0, \
+        (proc.returncode, proc.stdout, proc.stderr)
+    assert "RETURN_CODE 0" in proc.stdout, proc.stdout
+
+
+def test_final_combo_row_click(app):
+    combo = gui.ComboCheckBox()
+    combo.loadItems(["1001 - VDD", "1002 - IDD"])
+    combo.showPopup()
+    app.processEvents()
+    try:
+        view = combo._list_view
+        row_rect = view.visualRect(combo._proxy.index(1, 0))
+        assert row_rect.isValid() and not row_rect.isEmpty(), row_rect
+        label_pos = QPoint(
+            row_rect.left() + min(row_rect.width() - 4, 120),
+            row_rect.center().y())
+        QTest.mouseClick(
+            view.viewport(), Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier, label_pos)
+        app.processEvents()
+        assert combo._model.item(1).checkState() == Qt.CheckState.Checked
+        assert combo.Selectlist() == ["1001 - VDD"], combo.Selectlist()
+        assert combo.qLineEdit.text() == "1001 - VDD"
+
+        QTest.mouseClick(
+            view.viewport(), Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier, label_pos)
+        app.processEvents()
+        assert combo.Selectlist() == [], combo.Selectlist()
+        assert combo.qLineEdit.text() == ""
+
+        all_rect = view.visualRect(combo._proxy.index(0, 0))
+        all_pos = QPoint(
+            all_rect.left() + min(all_rect.width() - 4, 100),
+            all_rect.center().y())
+        QTest.mouseClick(
+            view.viewport(), Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier, all_pos)
+        app.processEvents()
+        assert combo.Selectlist() == ["1001 - VDD", "1002 - IDD"], \
+            combo.Selectlist()
+        assert combo.qLineEdit.text() == "ALL DATA"
+
+        QTest.mouseClick(
+            view.viewport(), Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier, all_pos)
+        app.processEvents()
+        assert combo.Selectlist() == [], combo.Selectlist()
+    finally:
+        combo.hidePopup()
+
+
+def test_final_geometry_clamping(app, window):
+    screen = gui.QApplication.primaryScreen().availableGeometry()
+    try:
+        window.setGeometry(-1100, -600, 3000, 2000)
+        window._ensure_on_screen()
+        app.processEvents()
+        frame = window.frameGeometry()
+        assert frame.top() >= screen.top(), (frame, screen)
+        assert frame.left() >= screen.left(), (frame, screen)
+        assert frame.width() <= max(screen.width(), window.minimumWidth()), \
+            (frame, screen)
+        assert frame.height() <= max(screen.height(), window.minimumHeight()), \
+            (frame, screen)
+        title_pos = window.title_bar.mapToGlobal(QPoint(0, 0))
+        assert screen.contains(title_pos), (title_pos, screen, frame)
+
+        window.setGeometry(-5000, -5000, 820, 420)
+        window._ensure_on_screen()
+        app.processEvents()
+        frame = window.frameGeometry()
+        title_pos = window.title_bar.mapToGlobal(QPoint(0, 0))
+        assert frame.top() >= screen.top() and frame.left() >= screen.left(), \
+            (frame, screen)
+        assert screen.contains(title_pos), (title_pos, screen, frame)
+    finally:
+        window.resize(860, 440)
+        window.center()
+        app.processEvents()
+
+
+def test_final_load_edge_cases(app, window):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        upper_csv = os.path.join(tmpdir, "UPPER_CSV_LOG.CSV")
+        write_synthetic_csv(upper_csv)
+        popups = []
+        saved_level = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        window.cherry_pick_toggle.setChecked(True)
+        try:
+            with patched_attr(
+                    gui.stdf_analysis, "load_csv_data",
+                    lambda *a, **k: (_ for _ in ()).throw(ValueError("bad"))), \
+                 patched_attr(gui.QMessageBox, "information",
+                              staticmethod(lambda *a, **k: popups.append(a))):
+                assert window._load_csv_files([upper_csv]) is False
+            assert window.file_selected is False
+            assert not window.selected_site_line_edit.isEnabled()
+            assert window.test_info_list == []
+            assert window.number_of_sites is None
+            assert "failed" in window.status_text.text().lower(), \
+                window.status_text.text()
+
+            with patched_attr(gui.QMessageBox, "information",
+                              staticmethod(lambda *a, **k: popups.append(a))):
+                assert window._load_csv_files([upper_csv]) is True
+            assert window.file_selected is True
+            assert window.selected_site_line_edit.isEnabled() is True
+            assert window.number_of_sites == 2
+            assert window.test_info_list
+
+            window.status_text.setText("")
+            assert window._load_csv_files(
+                [os.path.join(tmpdir, "bad.xlsx")]) is False
+            assert window.file_selected is False
+            assert "unsupported" in window.status_text.text().lower(), \
+                window.status_text.text()
+            assert window.test_info_list == []
+            assert window.number_of_sites is None
+            assert window.sdr_parse == []
+            assert window.df_csv.empty
+        finally:
+            logging.disable(saved_level)
+            window.cherry_pick_toggle.setChecked(False)
+            window.selected_site_line_edit.clear()
+            window.file_selected = False
+            window.file_path = None
+            window.file_paths = []
+            window.df_csv = gui.pd.DataFrame()
+            window.test_info_list = []
+            window.list_of_test_numbers = []
+            window.list_of_test_numbers_string = []
+            window.tnumber_list = []
+            window.tname_list = []
+            window.sdr_parse = []
+            window.number_of_sites = None
+            window.last_output_path = None
+            window._update_dataset_info()
+
+
+def test_final_single_rec_no_output(app, window):
+    saved_rec = Threads.FileReaders.rec_to_csv
+    Threads.FileReaders.rec_to_csv = staticmethod(lambda *a, **k: None)
+    try:
+        task = Threads.SingleRecParseThread("/tmp/none.stdf", "MIR")
+        statuses, dones, errors = [], [], []
+        task.notify_status_text.connect(statuses.append)
+        task.notify_done.connect(dones.append)
+        task.notify_error.connect(errors.append)
+        task.run()
+        assert any("No MIR records found" in s for s in statuses), statuses
+        assert dones == [""], dones
+        assert errors == [], errors
+    finally:
+        Threads.FileReaders.rec_to_csv = saved_rec
+
+    button = gui.QPushButton("no-output")
+    button.setEnabled(True)
+    fake = FakeThread()
+    infos = []
+    saved_information = gui.QMessageBox.information
+    gui.QMessageBox.information = staticmethod(
+        lambda *a, **k: infos.append(a))
+    try:
+        window._start_task(fake, [button], show_complete_popup=True)
+        fake.notify_done.emit("")
+        fake.finished.emit()
+        assert infos == [], "no-records completion must not show a modal"
+        assert button.isEnabled()
+        assert window.progress_bar.maximum() == 100
+    finally:
+        gui.QMessageBox.information = saved_information
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -1289,6 +1611,14 @@ def main():
     # P3 regression coverage
     test_p3_qsettings_preferences(app, window)
     test_p3_cleanup_and_explicit_imports()
+
+    # Final-review regression coverage
+    test_final_close_during_active_tasks(app)
+    test_final_clean_exit_subprocess()
+    test_final_combo_row_click(app)
+    test_final_geometry_clamping(app, window)
+    test_final_load_edge_cases(app, window)
+    test_final_single_rec_no_output(app, window)
 
     window.close()
     app.quit()

@@ -279,10 +279,12 @@ class SingleRecParseThread(QThread):
             output = FileReaders.rec_to_csv(self.filepath, self.rec_name, self.isExtract)
             if output:
                 message = os.path.basename(output) + " created!"
+                self.notify_status_text.emit(message)
+                self.notify_done.emit(message)
             else:
-                message = "No " + self.rec_name.upper() + " records found; no CSV written."
-            self.notify_status_text.emit(message)
-            self.notify_done.emit(message)
+                self.notify_status_text.emit(
+                    "No " + self.rec_name.upper() + " records found; no CSV written.")
+                self.notify_done.emit("")
         except Exception as exc:
             logging.exception("Record extraction failed")
             self.notify_error.emit(str(exc))

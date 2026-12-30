@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView, QMainWindow,
     QMessageBox, QProgressBar, QPushButton, QSizeGrip, QSizePolicy,
-    QTabWidget, QVBoxLayout, QWidget,
+    QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtGui import (
     QDesktopServices, QIcon, QPixmap, QStandardItem, QStandardItemModel,
@@ -340,6 +340,8 @@ class Application(QMainWindow):  # QWidget):
         self.file_paths = []
         self._active_threads = []
         self._plot_dialogs = []
+        self._close_pending = False
+        self._quit_after_close = False
         self.last_output_path = None
         self.setAcceptDrops(True)
 
@@ -938,7 +940,7 @@ class Application(QMainWindow):  # QWidget):
                 self.status_text.setText(message)
             if on_done is not None:
                 on_done(message)
-            if show_complete_popup:
+            if show_complete_popup and message:
                 QMessageBox.information(
                     self, 'Go ahead, bro', 'Parse Complete !',
                     QMessageBox.StandardButton.Ok)
@@ -961,13 +963,48 @@ class Application(QMainWindow):  # QWidget):
         thread.finished.connect(_on_finished)
         thread.start()
 
-    def closeEvent(self, event):
-        self._save_preferences()
+    def _running_threads(self):
+        running = []
         for thread in list(getattr(self, '_active_threads', [])):
-            thread.requestInterruption()
+            is_running = getattr(thread, 'isRunning', None)
+            if is_running is None or is_running():
+                running.append(thread)
+        return running
+
+    def _retry_close_once(self):
+        if self._running_threads():
+            return
+        if getattr(self, '_close_pending', False):
+            self._close_pending = False
+            self._quit_after_close = True
+            self.close()
+
+    def closeEvent(self, event):
+        running = self._running_threads()
+        if running:
+            was_pending = getattr(self, '_close_pending', False)
+            self._close_pending = True
+            for thread in running:
+                thread.requestInterruption()
+                if not was_pending:
+                    thread.finished.connect(self._retry_close_once)
+            self.status_text.setText(
+                'Waiting for background tasks to finish...')
+            self.hide()
+            event.ignore()
+            if not self._running_threads():
+                QTimer.singleShot(0, self._retry_close_once)
+            return
+        self._close_pending = False
+        self._save_preferences()
         for dialog in list(getattr(self, '_plot_dialogs', [])):
             dialog.close()
         super().closeEvent(event)
+        if event.isAccepted() and getattr(self, '_quit_after_close', False):
+            self._quit_after_close = False
+            application = QApplication.instance()
+            if application is not None:
+                application.quit()
 
     def _settings_bool(self, key, default):
         value = self._settings.value(key, default)
@@ -1019,14 +1056,29 @@ class Application(QMainWindow):  # QWidget):
         if not screens:
             return
         frame = self.frameGeometry()
+        target = None
         for screen in screens:
-            if screen.availableGeometry().contains(frame.center()):
-                return
-        primary = QApplication.primaryScreen() or screens[0]
-        available = primary.availableGeometry()
+            available = screen.availableGeometry()
+            if available.intersects(frame):
+                target = available
+                break
+        if target is None:
+            target = (QApplication.primaryScreen() or screens[0]).availableGeometry()
+
+        max_width = max(target.width(), self.minimumWidth())
+        max_height = max(target.height(), self.minimumHeight())
+        new_width = min(self.width(), max_width)
+        new_height = min(self.height(), max_height)
+        if new_width != self.width() or new_height != self.height():
+            self.resize(new_width, new_height)
+
         frame = self.frameGeometry()
-        frame.moveCenter(available.center())
-        self.move(frame.topLeft())
+        max_x = max(target.left(), target.right() - frame.width() + 1)
+        max_y = max(target.top(), target.bottom() - frame.height() + 1)
+        new_x = min(max(frame.left(), target.left()), max_x)
+        new_y = min(max(frame.top(), target.top()), max_y)
+        if new_x != frame.left() or new_y != frame.top():
+            self.move(new_x, new_y)
 
     def _remember_last_dir(self, paths):
         if isinstance(paths, str):
@@ -1260,15 +1312,18 @@ class Application(QMainWindow):  # QWidget):
         self.list_of_duplicate_test_numbers = []
         startt = time.time()
         loaded = True
+        unsupported = False
+        lower_path = self.file_path.lower()
 
-        if self.file_path.endswith(".txt"):
+        if lower_path.endswith(".txt"):
             pass
-        elif self.file_path.endswith(".std"):
+        elif lower_path.endswith(".std"):
             pass
-        elif self.file_path.endswith(".csv"):
+        elif lower_path.endswith(".csv"):
             loaded = self.process_csv_file()
         else:
             loaded = False
+            unsupported = True
 
         endt = time.time()
         print('读取时间：', endt - startt)
@@ -1277,6 +1332,16 @@ class Application(QMainWindow):  # QWidget):
 
         if not loaded:
             self.file_selected = False
+            self.df_csv = pd.DataFrame()
+            self.test_info_list = []
+            self.list_of_test_numbers = []
+            self.list_of_test_numbers_string = []
+            self.tnumber_list = []
+            self.tname_list = []
+            self.sdr_parse = []
+            self.number_of_sites = None
+            self.selected_tests = []
+            self.s2s_correlation_report_df = pd.DataFrame()
             self.txt_upload_button.setEnabled(True)
             self.progress_bar.setMaximum(100)
             self.progress_bar.setValue(0)
@@ -1293,6 +1358,12 @@ class Application(QMainWindow):  # QWidget):
             self.last_output_path = None
             self.open_output_folder_button.setEnabled(False)
             self._update_dataset_info()
+            if unsupported:
+                self.status_text.setText(
+                    'Unsupported file type. Drop .stdf, .std, .stdf.gz, '
+                    '.std.gz, or .csv files.')
+            else:
+                self.status_text.setText('Failed to load CSV file')
             return False
 
         self.progress_bar.setValue(35)
@@ -1328,6 +1399,7 @@ class Application(QMainWindow):  # QWidget):
 
         self.select_test_for_subcsv_menu.setEnabled(True)
         self.extract_subcsv.setEnabled(True)
+        self.selected_site_line_edit.setEnabled(self.cherry_pick_toggled)
         self.open_output_folder_button.setEnabled(True)
         self._update_dataset_info()
         return True
@@ -1685,6 +1757,23 @@ class _ComboFilterProxyModel(QSortFilterProxyModel):
         return self._filter_text.lower() in value.lower()
 
 
+class _ComboItemDelegate(QStyledItemDelegate):
+    """Toggle a checkable item when anywhere in its row is clicked."""
+
+    def editorEvent(self, event, model, option, index):
+        if (event.type() == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton):
+            state = index.data(Qt.ItemDataRole.CheckStateRole)
+            if state is not None:
+                state = Qt.CheckState(state)
+                new_state = (Qt.CheckState.Unchecked
+                             if state == Qt.CheckState.Checked
+                             else Qt.CheckState.Checked)
+                return model.setData(
+                    index, new_state, Qt.ItemDataRole.CheckStateRole)
+        return super().editorEvent(event, model, option, index)
+
+
 class ComboCheckBox(QComboBox):
     """Searchable multi-select combo box backed by a persistent item model."""
 
@@ -1758,6 +1847,7 @@ QListView::item:selected {
 
         self._list_view = QListView(popup)
         self._list_view.setModel(self._proxy)
+        self._list_view.setItemDelegate(_ComboItemDelegate(self._list_view))
         self._list_view.setUniformItemSizes(True)
         layout.addWidget(self._list_view, 1)
 
