@@ -1031,14 +1031,15 @@ def test_p2_plot_dialog_and_plots(app, window):
         saved_select = window.select_test_menu.Selectlist
         saved_s2s_select = window.select_s2s_test_menu.Selectlist
         saved_use = gui.matplotlib.use
-        saved_show = gui.plt.show
+        import matplotlib.pyplot as plt
+        saved_show = plt.show
 
         def _forbidden(*args, **kwargs):
             raise AssertionError(
                 "plotting must not call matplotlib.use() or pyplot.show()")
 
         gui.matplotlib.use = _forbidden
-        gui.plt.show = _forbidden
+        plt.show = _forbidden
         try:
             window.limits_toggled = True
             window.select_test_menu.Selectlist = \
@@ -1094,7 +1095,7 @@ def test_p2_plot_dialog_and_plots(app, window):
             assert gui.matplotlib.get_backend().lower() == "agg"
         finally:
             gui.matplotlib.use = saved_use
-            gui.plt.show = saved_show
+            plt.show = saved_show
             window.select_test_menu.Selectlist = saved_select
             window.select_s2s_test_menu.Selectlist = saved_s2s_select
             for open_dialog in list(window._plot_dialogs):
@@ -1205,6 +1206,27 @@ def test_p3_qsettings_preferences(app, window):
         FakeQSettings.writes.clear()
 
 
+def test_p3_cleanup_and_explicit_imports():
+    source = open(gui.__file__, encoding="utf-8").read()
+    assert "import *" not in source, "wildcard imports must be removed"
+    assert "from pystdf.Writers" not in source
+    assert "# --- Original code below" not in source
+    dead_methods = [
+        "open_parsing_dialog", "set_progress_bar_max", "restore_menu",
+        "list_duplicates_of", "make_data_summary_report",
+        "make_duplicate_num_report", "make_bin_summary", "make_wafer_map",
+        "make_correlation_table", "make_wafer_map_cmp",
+        "make_s2s_correlation_table", "get_summary_table",
+    ]
+    for name in dead_methods:
+        assert not hasattr(gui.Application, name), f"dead method still present: {name}"
+    for exported in ("QApplication", "Version", "matplotlib", "Application",
+                     "ComboCheckBox", "PlotDialog", "QPushButton",
+                     "QCheckBox", "QWidget", "QSettings", "QFileDialog",
+                     "QMessageBox", "QDesktopServices"):
+        assert hasattr(gui, exported), f"missing gui export: {exported}"
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -1266,6 +1288,7 @@ def main():
 
     # P3 regression coverage
     test_p3_qsettings_preferences(app, window)
+    test_p3_cleanup_and_explicit_imports()
 
     window.close()
     app.quit()

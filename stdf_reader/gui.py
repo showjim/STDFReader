@@ -4,30 +4,35 @@
 # IMPORTING LIBRARIES #
 #######################
 
-# import fix_qt_import_error
-from PySide6.QtWidgets import *
-from PySide6.QtGui import *
-from PySide6.QtCore import *
-
-from pystdf.Writers import *
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView, QMainWindow,
+    QMessageBox, QProgressBar, QPushButton, QSizeGrip, QSizePolicy,
+    QTabWidget, QVBoxLayout, QWidget,
+)
+from PySide6.QtGui import (
+    QDesktopServices, QIcon, QPixmap, QStandardItem, QStandardItemModel,
+)
+from PySide6.QtCore import (
+    QEvent, QPoint, QSettings, QSortFilterProxyModel, Qt, QTimer, QUrl,
+    Signal,
+)
 
 from abc import ABC
 import numpy as np
 import pandas as pd
-import time, datetime, logging, re, csv, sys
+import time, datetime, logging, re, sys
 import xlsxwriter
 import qtawesome as qta
 import os
 import matplotlib
 matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from mpl_toolkits.mplot3d import Axes3D
 
 # from numba import jit
 from stdf_reader.Backend import Backend
-from stdf_reader.FileRead import FileReaders
 from stdf_reader.Threads import (PdfWriterThread, CsvParseThread, XlsxParseThread,
                                  DiagParseThread, SingleRecParseThread, FuncThread)
 from stdf_reader import analysis as stdf_analysis
@@ -828,25 +833,6 @@ class Application(QMainWindow):  # QWidget):
             window.moveCenter(center_point)
             self.move(window.topLeft())
 
-    # Opens and reads a file to parse the data
-    def open_parsing_dialog(self):
-        self.status_text.setText('Parsing to .txt, please wait...')
-        filterboi = 'STDF (*.stdf *.std)'
-        filepath = QFileDialog.getOpenFileName(
-            caption='Open STDF File', filter=filterboi, dir=self._last_dir)
-
-        if filepath[0] == '':
-
-            self.status_text.setText('Please select a file')
-            pass
-
-        else:
-
-            self.status_text.update()
-            FileReaders.process_file(filepath[0])
-            self.status_text.setText(
-                str(os.path.basename(filepath[0]) + '_parsed.txt created!'))
-
     # Opens and reads a file to parse the data to an csv
     def open_parsing_dialog_csv(self):
         # I can not figure out the process when parsing STDF, so...
@@ -974,10 +960,6 @@ class Application(QMainWindow):  # QWidget):
         thread.notify_error.connect(_on_error)
         thread.finished.connect(_on_finished)
         thread.start()
-
-    def set_progress_bar_max(self):
-        self.progress_bar.setMaximum(100)
-        QMessageBox.information(self, 'Go ahead, bro', 'Parse Complete !', QMessageBox.StandardButton.Ok)
 
     def closeEvent(self, event):
         self._save_preferences()
@@ -1164,92 +1146,6 @@ class Application(QMainWindow):  # QWidget):
                 QMessageBox.StandardButton.Ok)
             return False
         return True
-        # --- Original code below (kept as reference, unreachable) ---
-        self.df_csv = pd.DataFrame()
-        csv_data = pd.DataFrame()
-        self.list_of_test_numbers_string = []
-        self.tnumber_list = []
-        self.tname_list = []
-        self.test_info_list = []
-        test_info_list = []
-        i = 0
-        for filename in self.file_paths:
-            csv_data = pd.read_csv(filename, header=[0, 1, 2, 3, 4])
-
-            # Extracts the test name for the selecting
-            tmp_pd = csv_data.columns
-            single_columns = tmp_pd.get_level_values(4).values.tolist()[:16]  # Get the part info
-            tnumber_list = tmp_pd.get_level_values(4).values.tolist()[16:]
-            tname_list = tmp_pd.get_level_values(0).values.tolist()[16:]
-            test_info_list = list(set(tmp_pd.values.tolist()[16:]).union(test_info_list))
-            list_of_test_numbers_string = [j + ' - ' + i for i, j in zip(tname_list, tnumber_list)]
-
-            # Change the multi-level columns to single level columns
-            single_columns = single_columns + list_of_test_numbers_string
-            csv_data.columns = single_columns
-
-            if self.cherry_pick_toggled:
-                site_list = []
-                text = self.selected_site_line_edit.text().strip()
-                if self.cherry_pick_toggled and text:
-                    site_list = text.replace('-', ' ').replace(';', ' ').replace(',', ' ').split()
-                    if len(self.file_paths) != len(site_list):
-                        QMessageBox.information(
-                            self, 'Error', "File count mismatch with input site list!",
-                            QMessageBox.StandardButton.Ok)
-                        break
-                site_index = int(site_list[i])
-                csv_data = csv_data[csv_data['SITE_NUM'].isin([site_index])].copy()
-            i += 1
-
-            if self.df_csv.empty:
-                self.df_csv = csv_data.copy()
-            else:
-                self.df_csv = pd.concat([self.df_csv, csv_data], sort=False,
-                                        join='outer', ignore_index=True)
-        # self.df_csv = pd.read_csv(self.file_path, header=[0, 1, 2, 3, 4])  # , dtype=str)
-        # self.df_csv.replace(r'\(F\)','',regex=True, inplace=True)
-        # self.df_csv.iloc[:,12:] = self.df_csv.iloc[:,12:].astype('float')
-
-        # Extracts the test name for the selecting
-        tmp_pd = self.df_csv.columns
-        self.single_columns = tmp_pd.values.tolist()[:16]  # Get the part info
-        # self.tnumber_list = tmp_pd.values.tolist()[16:]
-        # self.tname_list = tmp_pd.values.tolist()[16:]
-        self.test_info_list = test_info_list  # tmp_pd.values.tolist()[16:]
-        self.list_of_test_numbers_string = tmp_pd.values.tolist()[
-                                           16:]  # [j + ' - ' + i for i, j in zip(self.tname_list, self.tnumber_list)]
-        # Change the multi-level columns to single level columns
-        # self.single_columns = self.single_columns + self.list_of_test_numbers_string
-        # self.df_csv.columns = self.single_columns
-
-        if self.df_csv.shape[0] > 0:
-            # Data cleaning, get rid of '(F)' and '(A)'
-            self.df_csv.replace(r'\((F|A)\)', '', regex=True, inplace=True)
-            self.df_csv.iloc[:, 16:] = self.df_csv.iloc[:, 16:].astype('float')
-            # self.df_csv[self.df_csv.columns[16:]] = self.df_csv[self.df_csv.columns[16:]].astype('float')
-            self.df_csv['X_COORD'] = self.df_csv['X_COORD'].astype(int)
-            self.df_csv['Y_COORD'] = self.df_csv['Y_COORD'].astype(int)
-            self.df_csv['SOFT_BIN'] = self.df_csv['SOFT_BIN'].astype(int)
-            self.df_csv['HARD_BIN'] = self.df_csv['HARD_BIN'].astype(int)
-            self.df_csv['LOT_ID'].fillna(value=9999, inplace=True)
-            self.df_csv['WAFER_ID'].fillna(value=9999, inplace=True)
-            self.df_csv['PART_ID'].fillna(value=9999, inplace=True)
-            self.df_csv['BIN_DESC'].fillna(value='NA', inplace=True)
-
-            # Extract the test name and test number list
-            self.list_of_test_numbers = [x.split(" - ") for x in
-                                         self.list_of_test_numbers_string]  # [list(z) for z in (zip(self.tnumber_list, self.tname_list))]
-            self.tnumber_list = [x[0] for x in self.list_of_test_numbers]
-            self.tname_list = [x[1] for x in self.list_of_test_numbers]
-
-            # Get site array
-            self.sdr_parse = self.df_csv['SITE_NUM'].unique()
-            self.number_of_sites = len(self.sdr_parse)
-        else:
-            QMessageBox.information(
-                self, 'Warning', "Empty line in loaded file!",
-                QMessageBox.StandardButton.Ok)
 
     def _update_dataset_info(self):
         if not self.file_selected or self.df_csv is None or self.df_csv.empty:
@@ -1436,23 +1332,6 @@ class Application(QMainWindow):  # QWidget):
         self._update_dataset_info()
         return True
 
-    # find out the duplicate test number with differnet test name
-    def list_duplicates_of(self, seq, item, start_index):  # start_index is to reduce the complex
-        start_at = -1
-        locs = []
-        while True:
-            try:
-                loc = seq.index(item, start_at + 1)
-            except ValueError:
-                break
-            else:
-                locs.append(start_index + loc)
-                start_at = loc
-                # Just find the first duplicate to reduce complex
-                if len(locs) == 2:
-                    break
-        return locs
-
     # Create a xlsx report including Data Statistics, Duplicate Test Number and Wafer Map
     def generate_analysis_report(self):
         nowTime = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -1485,325 +1364,6 @@ class Application(QMainWindow):  # QWidget):
             task, [self.generate_summary_button],
             show_complete_popup=False, on_done=_done)
         return
-        # --- Original code below (kept as reference, unreachable) ---
-        startt = time.time()
-        data_summary = self.make_data_summary_report()
-        endt = time.time()
-        print('data summary Time: ', endt - startt)
-        logging.info('Debug message: ' + 'data summary Time: ' + str(endt - startt))
-
-        startt = time.time()
-        duplicate_number_report = self.make_duplicate_num_report()
-        self.progress_bar.setValue(82)
-        endt = time.time()
-        print('duplicate number Time: ', endt - startt)
-        logging.info('Debug message: ' + 'duplicate number Time: ' + str(endt - startt))
-
-        startt = time.time()
-        bin_summary_list = self.make_bin_summary()
-        self.progress_bar.setValue(85)
-        endt = time.time()
-        print('bin summary Time: ', endt - startt)
-        logging.info('Debug message: ' + 'bin summary Time: ' + str(endt - startt))
-
-        startt = time.time()
-        wafer_map_list = self.make_wafer_map()
-        self.progress_bar.setValue(88)
-        endt = time.time()
-        print('wafer map Time: ', endt - startt)
-        logging.info('Debug message: ' + 'wafer map Time: ' + str(endt - startt))
-
-        startt = time.time()
-
-        # In case someone has the file open
-        try:
-            with pd.ExcelWriter(analysis_report_name, engine='xlsxwriter') as writer:
-                workbook = writer.book
-                # Light red fill for Bin 2XXX
-                format_2XXX = workbook.add_format({'bg_color': '#FF0000'})
-                # Orange fill for Bin 3XXX
-                format_3XXX = workbook.add_format({'bg_color': '#FF6600'})
-                # Dark red fill for Bin 4XXX
-                format_4XXX = workbook.add_format({'bg_color': '#FFC7CE'})
-                # Light yellow for Bin 6XXX
-                format_6XXX = workbook.add_format({'bg_color': '#FFEB9C'})
-                # Dark yellow for Bin 9XXX
-                format_9XXX = workbook.add_format({'bg_color': '#9C6500'})
-                # Green for Bin 1/1XXX
-                format_1XXX = workbook.add_format({'bg_color': '#008000'})
-                # Dark green for Bin 7XXX
-                format_7XXX = workbook.add_format({'bg_color': '#C6EFCE'})
-                # Add width and format for first column
-                format1 = workbook.add_format({'align': 'left'})
-
-                data_summary.to_excel(writer, sheet_name='Data Statistics')
-                row_table, column_table = data_summary.shape
-                worksheet = writer.sheets['Data Statistics']
-                # Freeze pane on the top row
-                worksheet.freeze_panes(1, 0)
-                # Set the width and align
-                worksheet.set_column('A:A', 25, format1)
-
-                worksheet.conditional_format(1, 13, row_table, 13,
-                                             {'type': 'cell', 'criteria': '<',
-                                              'value': 3.3, 'format': format_4XXX})
-                worksheet.conditional_format(1, 14, row_table, 14,
-                                             {'type': 'cell', 'criteria': '<',
-                                              'value': 1.33, 'format': format_4XXX})
-                worksheet.conditional_format(1, 15, row_table, 15,
-                                             {'type': 'cell', 'criteria': '<',
-                                              'value': 1.33, 'format': format_4XXX})
-                worksheet.conditional_format(1, 16, row_table, 16,
-                                             {'type': 'cell', 'criteria': '<',
-                                              'value': 1.33, 'format': format_4XXX})
-                worksheet.autofilter(0, 0, row_table, column_table)
-                self.progress_bar.setValue(89)
-                duplicate_number_report.to_excel(writer, sheet_name='Duplicate Test Number')
-                self.progress_bar.setValue(90)
-
-                # Output Bin Summary Sheet
-                start_row = 0
-                for i in range(len(bin_summary_list)):
-                    bin_summary = bin_summary_list[i]
-                    row_table, column_table = bin_summary.shape
-                    bin_summary.to_excel(writer, sheet_name='Bin Summary', startrow=start_row)
-
-                    worksheet = writer.sheets['Bin Summary']
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 1,
-                                                  'maximum': 1999,
-                                                  'format': format_1XXX})
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 2000,
-                                                  'maximum': 2999,
-                                                  'format': format_2XXX})
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 3000,
-                                                  'maximum': 3999,
-                                                  'format': format_3XXX})
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 4000,
-                                                  'maximum': 4999,
-                                                  'format': format_4XXX})
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 6000,
-                                                  'maximum': 6999,
-                                                  'format': format_6XXX})
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 7000,
-                                                  'maximum': 7999,
-                                                  'format': format_7XXX})
-                    worksheet.conditional_format(start_row + 1, 0,
-                                                 start_row + row_table, 0,
-                                                 {'type': 'cell',
-                                                  'criteria': 'between',
-                                                  'minimum': 9000,
-                                                  'maximum': 9999,
-                                                  'format': format_9XXX})
-                    self.progress_bar.setValue(90 + int(i / len(bin_summary_list) * 5))
-                    start_row = start_row + row_table + 3
-
-                # Output Wafer Map Sheet: total wafer map and maps for each site
-                start_row = 0
-                for i in range(len(wafer_map_list)):
-                    start_column = 0
-                    for j in range(len(wafer_map_list[i])):
-                        wafer_map = wafer_map_list[i][j]
-                        row_table, column_table = wafer_map.shape
-                        wafer_map.to_excel(writer, sheet_name='Wafer Map', startrow=start_row, startcol=start_column)
-
-                        worksheet = writer.sheets['Wafer Map']
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 1,
-                                                      'maximum': 1999,
-                                                      'format': format_1XXX})
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 2000,
-                                                      'maximum': 2999,
-                                                      'format': format_2XXX})
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 3000,
-                                                      'maximum': 3999,
-                                                      'format': format_3XXX})
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 4000,
-                                                      'maximum': 4999,
-                                                      'format': format_4XXX})
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 6000,
-                                                      'maximum': 6999,
-                                                      'format': format_6XXX})
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 7000,
-                                                      'maximum': 7999,
-                                                      'format': format_7XXX})
-                        worksheet.conditional_format(start_row + 1, start_column + 1,
-                                                     start_row + row_table, start_column + column_table,
-                                                     {'type': 'cell',
-                                                      'criteria': 'between',
-                                                      'minimum': 9000,
-                                                      'maximum': 9999,
-                                                      'format': format_9XXX})
-
-                        start_column = start_column + column_table + 3
-                        self.progress_bar.setValue(95 + int(i / len(bin_summary_list) * 5))
-                    start_row = start_row + row_table + 3
-                self.progress_bar.setValue(100)
-                endt = time.time()
-                print('XLSX 生成时间: ', endt - startt)
-                logging.info('Debug message: ' + 'XLSX 生成时间: ' + str(endt - startt))
-                self.status_text.setText(
-                    str(os.path.basename(analysis_report_name) + " written successfully!"))
-        except xlsxwriter.exceptions.FileCreateError:  # PermissionError:
-            self.status_text.setText(
-                str("Please close " + os.path.basename(analysis_report_name)))
-            self.progress_bar.setValue(0)
-
-    # Handler for the summary button to generate a csv table results file for all data
-    def make_data_summary_report(self):
-        table = pd.DataFrame()
-        # Won't perform action unless there's actually a file
-        if self.file_selected:
-            self.progress_bar.setValue(0)
-            print_data_flag = False
-            if '_LOOP' in self.file_path.upper():
-                print_data_flag = True
-            table = self.get_summary_table(self.df_csv, self.test_info_list, self.number_of_sites,
-                                           self.list_of_test_numbers, True, True, print_data_flag)
-            self.progress_bar.setValue(80)
-        else:
-            self.status_text.setText('Please select a file')
-        return table
-
-    def make_duplicate_num_report(self):
-        # Check the duplicate test number
-        test_number_list = self.tnumber_list
-        test_name_list = self.tname_list
-        if len(test_number_list) != len(set(test_number_list)):
-            for i in range(len(test_number_list)):
-                dup_list = self.list_duplicates_of(test_number_list[i:], test_number_list[i], i)
-                if len(dup_list) > 1:
-                    self.list_of_duplicate_test_numbers.append(
-                        [test_number_list[dup_list[0]], test_name_list[i], test_name_list[dup_list[1]]])
-        # Log duplicate test number item from list, if exist
-        log_csv = pd.DataFrame({'name': ['不错哟 !!!']})
-        if len(self.list_of_duplicate_test_numbers) > 0:
-            log_csv = pd.DataFrame(self.list_of_duplicate_test_numbers,
-                                   columns=['Test Number', 'Test Name', 'Test Name'])
-        return log_csv
-
-    def make_bin_summary(self):
-        all_bin_summary_list = []
-        lot_id_list = self.df_csv['LOT_ID'].unique()
-        coord_x_list = self.df_csv['X_COORD'].unique().tolist()
-        coord_y_list = self.df_csv['Y_COORD'].unique().tolist()
-        for lot_id in lot_id_list:
-            single_lot_df = self.df_csv[self.df_csv['LOT_ID'].isin([lot_id])]
-            wafer_id_list = single_lot_df['WAFER_ID'].unique()
-            for wafer_id in wafer_id_list:
-                single_wafer_df = single_lot_df[single_lot_df['WAFER_ID'].isin([wafer_id])]
-                die_id = str(single_wafer_df['LOT_ID'].iloc[0]) + ' - ' + str(single_wafer_df['WAFER_ID'].iloc[0])
-                if (len(coord_x_list) == 1 and coord_x_list[0] == -32768) and \
-                   (len(coord_y_list) == 1 and coord_y_list[0] == -32768):
-                    pass
-                else:
-                    retest_die_df = single_wafer_df[single_wafer_df['RC'].isin(['Retest'])]
-                    retest_die_np = retest_die_df[['X_COORD', 'Y_COORD']].values
-                    mask = (single_wafer_df.X_COORD.values == retest_die_np[:, None, 0]) & \
-                           (single_wafer_df.Y_COORD.values == retest_die_np[:, None, 1]) & \
-                           (single_wafer_df['RC'].isin(['First']).to_numpy())
-                    single_wafer_df = single_wafer_df[~mask.any(axis=0)]
-                bin_summary_pd = single_wafer_df.pivot_table('PART_ID', index=['SOFT_BIN', 'BIN_DESC'],
-                                                             columns='SITE_NUM',
-                                                             aggfunc='count', margins=True, fill_value=0).copy()
-                # bin_summary_pd = sbin_counts.rename(index=self.sbin_description).copy()
-                bin_summary_pd.index.rename([die_id, 'BIN_DESC'], inplace=True)
-                bin_summary_pd["%Bin"] = (bin_summary_pd['All'] / bin_summary_pd['All'][:-1].sum())*100
-                all_bin_summary_list.append(bin_summary_pd)
-        # self.bin_summary_pd.to_csv(self.filename + '_bin_summary.csv')
-        # f = open(self.file_path[:-11] + '_bin_summary.csv', 'w')
-        # for temp_df in all_bin_summary_list:
-        #     temp_df.to_csv(f, line_terminator='\n')
-        #     f.write('\n')
-        # f.close()
-        return all_bin_summary_list
-
-    def make_wafer_map(self):
-        # Get wafer map
-        all_wafer_map_list = []
-        lot_id_list = self.df_csv['LOT_ID'].unique()
-        for lot_id in lot_id_list:
-            single_lot_df = self.df_csv[self.df_csv['LOT_ID'].isin([lot_id])]
-            wafer_id_list = single_lot_df['WAFER_ID'].unique()
-            for wafer_id in wafer_id_list:
-                tmp_wafer_map_list = []
-                single_wafer_df = single_lot_df[single_lot_df['WAFER_ID'].isin([wafer_id])]
-                die_id = str(single_wafer_df['LOT_ID'].iloc[0]) + ' - ' + str(single_wafer_df['WAFER_ID'].iloc[0])
-                wafer_map_df = single_wafer_df.pivot_table(values='SOFT_BIN', index='Y_COORD', columns='X_COORD',
-                                                           aggfunc=lambda x: int(tuple(x)[-1]))
-                wafer_map_df.index.name = die_id
-                # Sort Y from low to high
-                wafer_map_df.sort_index(axis=0, ascending=False, inplace=True)
-                tmp_wafer_map_list.append(wafer_map_df)
-
-                site_num_list = single_wafer_df['SITE_NUM'].unique()
-                for site_num in site_num_list:
-                    single_site_df = single_wafer_df[single_wafer_df['SITE_NUM'].isin([site_num])]
-                    site_id = die_id + ' - Site ' + str(site_num)
-                    single_site_wafer_map_df = single_site_df.pivot_table(values='SOFT_BIN',
-                                                                          index='Y_COORD',
-                                                                          columns='X_COORD',
-                                                                          aggfunc=lambda x: int(tuple(x)[-1]))
-                    single_site_wafer_map_df.index.name = site_id
-                    # Sort Y from low to high
-                    single_site_wafer_map_df.sort_index(axis=0, ascending=False, inplace=True)
-                    tmp_wafer_map_list.append(single_site_wafer_map_df)
-                all_wafer_map_list.append(tmp_wafer_map_list)
-        # wafer_map_df.to_csv(self.filename + '_wafer_map.csv')
-        # pd.concat(all_wafer_map_list).to_csv(self.filename + '_wafer_map.csv')
-        # f = open(self.file_path[:-11] + '_wafer_map.csv', 'w')
-        # for temp_df in all_wafer_map_list:
-        #     temp_df.to_csv(f, line_terminator='\n')
-        #     f.write('\n')
-        # f.close()
-        return all_wafer_map_list
-
     def generate_correlation_report(self):
         nowTime = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
         correlation_report_name = str(
@@ -1838,206 +1398,6 @@ class Application(QMainWindow):  # QWidget):
             task, [self.generate_correlation_button],
             show_complete_popup=False, on_done=_done)
         return
-        # --- Original code below (kept as reference, unreachable) ---
-        correlation_table, file_list = self.make_correlation_table()
-        wafer_map_cmp_list = self.make_wafer_map_cmp()
-        meanShiftPivot_df = correlation_table.pivot_table(values='Mean Diff(max - min)', index=correlation_table.index, columns='Site',aggfunc='mean')
-        self.progress_bar.setValue(95)
-
-        # In case someone has the file open
-        try:
-            with pd.ExcelWriter(correlation_report_name, engine='xlsxwriter') as writer:
-                workbook = writer.book
-                # Light red fill for Bin 4XXX
-                format_4XXX = workbook.add_format({'bg_color': '#FFC7CE'})
-                # Add width and format for first column
-                format1 = workbook.add_format({'align': 'left'})
-
-                # Write correlation table
-                correlation_table.to_excel(writer, sheet_name='2 STDF correlation table')
-                row_table, column_table = correlation_table.shape
-                worksheet = writer.sheets['2 STDF correlation table']
-
-                # Freeze pane on the top row
-                worksheet.freeze_panes(1, 0)
-                # worksheet.split_panes(15, 8.43)
-
-                # Set the width and align
-                worksheet.set_column('A:A', 25, format1)
-
-                # Highlight dif/limit > 5%
-                worksheet.conditional_format(1, column_table - 1, row_table, column_table - 1,
-                                             {'type': 'cell', 'criteria': '>=',
-                                              'value': 0.05, 'format': format_4XXX})
-                # Highlight dif/base > 10%
-                worksheet.conditional_format(1, column_table, row_table, column_table,
-                                             {'type': 'cell', 'criteria': '>=',
-                                              'value': 0.1, 'format': format_4XXX})
-                for i in range(1, row_table):
-                    worksheet.conditional_format(i, 5, i, column_table - 3, {'type': '3_color_scale'})
-                worksheet.write_string(row_table + 2, 0, 'Base: ' + file_list[0])
-                worksheet.write_string(row_table + 3, 0, 'CMP: ' + file_list[1])
-                worksheet.autofilter(0, 0, row_table, column_table)
-                self.progress_bar.setValue(97)
-
-                # Write wafer map compare
-                wafer_map_cmp = wafer_map_cmp_list[0]
-                bin_swap_table = wafer_map_cmp_list[1]
-                wafer_map_cmp.to_excel(writer, sheet_name='2 STDF wafer map compare', startrow=0)
-                row_table, column_table = wafer_map_cmp.shape
-                bin_swap_table.to_excel(writer, sheet_name='2 STDF wafer map compare', startrow=row_table + 2)
-                worksheet = writer.sheets['2 STDF wafer map compare']
-                worksheet.conditional_format(1, 1, row_table, column_table,
-                                             {'type': 'text', 'criteria': 'containing',
-                                              'value': '-->', 'format': format_4XXX})
-
-                # Write mean shift pivot table
-                row_table, column_table = meanShiftPivot_df.shape
-                meanShiftPivot_df.to_excel(writer, sheet_name='3 STDF mean shift')
-                worksheet = writer.sheets['3 STDF mean shift']
-                for i in range(column_table):
-                    worksheet.conditional_format(1, 1+i, row_table, 1+i,
-                                                 {'type': 'data_bar', 'data_bar_2010': True})
-                ## insert the line chart
-                chart = workbook.add_chart({'type': 'line'})
-                chart.set_title({'name': 'Mean shift'})
-                chart.set_x_axis({'name': 'Test Instance', 'position_axis': 'on_tick'})
-                chart.set_y_axis({'name': 'Mean shift', 'position_axis': 'on_tick'})
-                chart.set_style(10)
-                for i in range(column_table):
-                    chart.add_series({
-                        'name': ["3 STDF mean shift", 0, 1 + i],
-                        'categories': ["3 STDF mean shift", 1, 0, row_table, 0],
-                        'values': ["3 STDF mean shift", 1, 1 + i, row_table, 1 + i],
-                    })
-                worksheet.insert_chart("D2", chart, {"x_offset": 25, "y_offset": 10})
-                worksheet.set_column(0, column_table, 12)
-
-            self.progress_bar.setValue(100)
-            self.status_text.setText(
-                str(os.path.basename(correlation_report_name) + " written successfully!"))
-        except xlsxwriter.exceptions.FileCreateError:  # PermissionError:
-            self.status_text.setText(
-                str("Please close " + os.path.basename(correlation_report_name)))
-            self.progress_bar.setValue(0)
-        except IndexError:
-            self.status_text.setText(
-                str("Can not find 2 or more set data in csv file, please check your input!"))
-            self.progress_bar.setValue(0)
-
-    def make_correlation_table(self):
-        parameters = ['Site', 'Units', 'LowLimit', 'HiLimit']
-        file_list = self.df_csv['FILE_NAM'].unique()
-        correlation_df = pd.DataFrame()
-        if self.file_selected and len(file_list) > 1:
-            table_list = []
-            for file_name in file_list:
-                tmp_df = self.df_csv[self.df_csv.FILE_NAM == file_name]
-                table_list.append(self.get_summary_table(tmp_df, self.test_info_list, self.number_of_sites,
-                                                         self.list_of_test_numbers, False, True, False))
-            hiLimit_df = table_list[0].HiLimit.replace('n/a', 0).astype(float)
-            lowlimit_df = table_list[0].LowLimit.replace('n/a', 0).astype(float)
-
-            correlation_df = pd.concat([table_list[0].Site, table_list[0].Units, table_list[0].LowLimit,
-                                        table_list[0].HiLimit], axis=1)
-
-            for i in range(len(file_list)):
-                correlation_df = pd.concat([correlation_df, table_list[i].Mean.astype('float')], axis=1)
-                parameters = parameters + ['Mean(' + file_list[i] + ')']
-            correlation_df.columns = parameters
-            parameters = parameters + ['Mean Diff(max - min)', 'Mean Diff Over Limit(dif/delta limit)',
-                                       'Mean Diff Over Base(dif/first file data)']
-            # Add mean delta column, change to cmp - base
-            ## mean_delta = correlation_df.iloc[:, 4:].max(axis=1) - correlation_df.iloc[:, 4:].min(axis=1)
-            mean_delta = correlation_df.iloc[:, 5] - correlation_df.iloc[:, 4]
-            mean_delta_over_limit = mean_delta / (hiLimit_df - lowlimit_df)
-            # Assume table 0 is the base one
-            mean_delta_over_base = mean_delta / table_list[0].Mean.astype(float)
-            correlation_df = pd.concat([correlation_df, mean_delta, mean_delta_over_limit, mean_delta_over_base],
-                                       axis=1)
-
-            correlation_df.columns = parameters
-            # csv_summary_name = str(self.file_path + "_correlation_table.csv")
-            #
-            # # In case someone has the file open
-            # try:
-            #     correlation_df.to_csv(path_or_buf=csv_summary_name)
-            #     self.status_text.setText(
-            #         str(csv_summary_name + " written successfully!"))
-            #     self.progress_bar.setValue(100)
-            # except PermissionError:
-            #     self.status_text.setText(
-            #         str("Please close " + csv_summary_name))
-            #     self.progress_bar.setValue(0)
-        else:
-            self.status_text.setText('Please select a csv file with 2 stdf files\' data !!!')
-            self.progress_bar.setValue(0)
-        return correlation_df, file_list
-
-    def make_wafer_map_cmp(self):
-        # Get wafer map
-        all_wafer_map_list = []
-        file_list = self.df_csv['FILE_NAM'].unique()
-        i = 0
-        for file in file_list:
-            single_file_df = self.df_csv[self.df_csv['FILE_NAM'].isin([file])]
-            lot_id_list = single_file_df['LOT_ID'].unique()
-            for lot_id in lot_id_list:
-                single_lot_df = single_file_df[single_file_df['LOT_ID'].isin([lot_id])]
-                wafer_id_list = single_lot_df['WAFER_ID'].unique()
-                for wafer_id in wafer_id_list:
-                    tmp_wafer_map_list = []
-                    single_wafer_df = single_lot_df[single_lot_df['WAFER_ID'].isin([wafer_id])]
-                    die_id = str(single_wafer_df['LOT_ID'].iloc[0]) + ' - ' + str(single_wafer_df['WAFER_ID'].iloc[0])
-                    wafer_map_df = single_wafer_df.pivot_table(values='SOFT_BIN', index='Y_COORD', columns='X_COORD',
-                                                               aggfunc=lambda x: int(tuple(x)[-1]))
-                    wafer_map_df.index.name = die_id
-                    # Sort Y from low to high
-                    wafer_map_df.sort_index(axis=0, ascending=False, inplace=True)
-                    tmp_wafer_map_list.append(wafer_map_df)
-                    self.progress_bar.setValue(
-                        80 + int(i / (len(file_list) + len(lot_id_list) + len(wafer_id_list)) * 10))
-
-            all_wafer_map_list.append(tmp_wafer_map_list)
-        cmp_result_list = []
-        if len(all_wafer_map_list) >= 2:
-            # Compare the First two wafer map in all_wafer_map_list
-            base_df = all_wafer_map_list[0][0].fillna(value='')
-            cmp_df = all_wafer_map_list[1][0].fillna(value='')
-            df1_r, df1_c = base_df.shape
-            df2_r, df2_c = cmp_df.shape
-
-            if (df1_r != df2_r) or (df1_c != df2_c):
-                result_df = pd.DataFrame({'name': ['Dimension Mismatch of First 2 Wafer Map !!!']})
-                axis_df = pd.DataFrame({'name': ['这也没有 !!!']})
-                # raise Exception('Dimension Mismatch!')
-            else:
-                result_df = base_df.copy()
-                row_names = result_df.index.values
-                col_names = result_df.columns.values
-                axis_dic = {'Axis': [], 'Base Bin Number': [], 'CMP Bin Number': []}
-                for i in range(df1_c):
-                    result_df.iloc[:, i] = np.where(base_df.iloc[:, i] == cmp_df.iloc[:, i],
-                                                    base_df.iloc[:, i], base_df.iloc[:, i].astype(str) + '-->' +
-                                                    cmp_df.iloc[:, i].astype(str))
-                    row_name = row_names[np.where(base_df.iloc[:, i] != cmp_df.iloc[:, i])]
-                    col_name = int(col_names[i])
-                    if len(row_name) == 0:
-                        pass
-                    else:
-                        for j in row_name:
-                            axis_list = [col_name, int(j)]
-                            base_bin_num = base_df.loc[j, col_name]
-                            cmp_bin_num = cmp_df.loc[j, col_name]
-
-                            axis_dic['Axis'].append(axis_list)
-                            axis_dic['Base Bin Number'].append(base_bin_num)
-                            axis_dic['CMP Bin Number'].append(cmp_bin_num)
-                            self.progress_bar.setValue(
-                                90 + int(i / (df1_c + len(row_name)) * 5))
-                axis_df = pd.DataFrame.from_dict(axis_dic, orient='index').T
-            cmp_result_list = [result_df, axis_df]
-        return cmp_result_list
 
     def generate_s2s_correlation_report(self):
         nowTime = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -2078,105 +1438,6 @@ class Application(QMainWindow):  # QWidget):
             task, [self.generate_correlation_button_s2s],
             show_complete_popup=False, on_done=_done)
         return
-        # --- Original code below (kept as reference, unreachable) ---
-        self.s2s_correlation_report_df = self.make_s2s_correlation_table()
-        self.progress_bar.setValue(95)
-        # In case someone has the file open
-        try:
-            if self.s2s_correlation_report_df.empty:
-                self.status_text.setText(
-                    str('Only 1 Site Data Found in .csv file !!!'))
-                self.progress_bar.setValue(0)
-            else:
-                with pd.ExcelWriter(s2s_correlation_report_name, engine='xlsxwriter') as writer:
-                    workbook = writer.book
-                    # Light red fill for Bin 4XXX
-                    format_4XXX = workbook.add_format({'bg_color': '#FFC7CE'})
-                    # Add width and format for first column
-                    format1 = workbook.add_format({'align': 'left'})
-
-                    # Write correlation table
-                    self.s2s_correlation_report_df.to_excel(writer, sheet_name='Site2Site correlation table')
-                    row_table, column_table = self.s2s_correlation_report_df.shape
-                    worksheet = writer.sheets['Site2Site correlation table']
-                    worksheet.conditional_format(1, column_table, row_table, column_table,
-                                                 {'type': 'cell', 'criteria': '>=',
-                                                  'value': 0.05, 'format': format_4XXX})
-                    # Freeze pane on the top row
-                    worksheet.freeze_panes(1, 0)
-                    # Set the width and align
-                    worksheet.set_column('A:A', 25, format1)
-                    for i in range(1, row_table):
-                        worksheet.conditional_format(i, 3, i, column_table - 2, {'type': '3_color_scale'})
-                    worksheet.autofilter(0, 0, row_table, column_table)
-                    self.progress_bar.setValue(100)
-                self.status_text.setText(
-                    str(os.path.basename(s2s_correlation_report_name) + " written successfully!"))
-                self.select_s2s_test_menu.setEnabled(True)
-                self.generate_heatmap_button.setEnabled(True)
-        except xlsxwriter.exceptions.FileCreateError:  # PermissionError:
-            self.status_text.setText(
-                str("Please close " + os.path.basename(s2s_correlation_report_name)))
-            self.progress_bar.setValue(0)
-        pass
-
-    def make_s2s_correlation_table(self):
-        correlation_df = pd.DataFrame()
-        self.process_csv_file()
-        if self.file_selected:
-            table = self.get_summary_table(self.df_csv, self.test_info_list, self.number_of_sites,
-                                           self.list_of_test_numbers, False, False, False)
-            site_list = table.Site.unique()
-            if len(site_list) > 1:
-                # Initial table with Hi/Low Limit
-                correlation_df = pd.concat(
-                    [table[table.Site == site_list[0]].LowLimit, table[table.Site == site_list[0]].HiLimit], axis=1)
-                columns = ['LowLimit', 'HiLimit']
-
-                # Add mean value from each site
-                for site in site_list:
-                    if site != None:
-                        tmp = table[table.Site == site].Mean.astype('float')
-                        #tmp = tmp.reset_index()
-                        tmp = tmp[~tmp.index.duplicated()]
-                        correlation_df = correlation_df[~correlation_df.index.duplicated()]
-                        correlation_df = pd.concat([correlation_df, tmp], axis=1)
-                        #correlation_df = correlation_df.append(tmp, sort=False)
-
-                        columns = columns + ['Mean(site' + site + ')']
-
-                # Add mean delta column
-                mean_delta = correlation_df.iloc[:, 2:].max(axis=1) - correlation_df.iloc[:, 2:].min(axis=1)
-                correlation_df = pd.concat([correlation_df, mean_delta], axis=1)
-                columns = columns + ['Mean Delta(Max - Min)']
-
-                # Add mean delta over limit column
-                hiLimit_df = correlation_df.HiLimit.replace('n/a', 0).astype(float)
-                lowlimit_df = correlation_df.LowLimit.replace('n/a', 0).astype(float)
-                mean_delta_over_limit = mean_delta / (hiLimit_df - lowlimit_df)
-                correlation_df = pd.concat([correlation_df, mean_delta_over_limit], axis=1)
-                columns = columns + ['Mean Delta OVer Limit']
-
-                correlation_df.columns = columns
-                # csv_summary_name = str(self.file_path + "_correlation_table_s2s.csv")
-
-                return correlation_df
-                # # In case someone has the file open
-                # try:
-                #     correlation_df.to_csv(path_or_buf=csv_summary_name)
-                #     self.status_text.setText(
-                #         str(csv_summary_name + " written successfully!"))
-                #     self.progress_bar.setValue(100)
-                # except PermissionError:
-                #     self.status_text.setText(
-                #         str("Please close " + csv_summary_name + "_correlation.csv"))
-                #     self.progress_bar.setValue(0)
-            else:
-                self.status_text.setText('Only 1 site data found in csv file !!!')
-                self.progress_bar.setValue(0)
-        else:
-            self.status_text.setText('Please select a file')
-        return correlation_df
 
     def make_s2s_correlation_heatmap(self, correlation_df):
         self.selected_s2s_tests = self.select_s2s_test_menu.Selectlist()
@@ -2264,53 +1525,6 @@ class Application(QMainWindow):  # QWidget):
             self.status_text.setText('Please select one or more tests and try again!')
             self.progress_bar.setValue(0)
         return
-        # --- Original code below (kept as reference, unreachable) ---
-        tmp_df = self.df_csv.iloc[:, :16]
-        if len(self.selected_subcsv_tests) >= 1:
-            for i in range(len(self.selected_subcsv_tests)):
-                tmp_df = pd.concat([tmp_df, self.df_csv[self.selected_subcsv_tests[i]]], axis=1, sort=False, join='outer')
-
-            # Set multiple level columns for csv table
-            tname_list = []
-            tnumber_list = []
-            hilimit_list = []
-            lolimit_list = []
-            unit_vect_nam_list = []
-            tmplist = tmp_df.columns.values.tolist()
-            for i in range(len(tmplist)):
-                if len(str(tmplist[i]).split(' - ')) == 1:
-                    tname_list.append('')
-                    tnumber_list.append(str(tmplist[i]))
-                    hilimit_list.append('')
-                    lolimit_list.append('')
-                    unit_vect_nam_list.append('')
-                else:
-                    # Find the limits
-                    tmp_tuple = str(tmplist[i]).split(' - ')
-                    low_lim = Backend.get_plot_min(self.test_info_list, tmp_tuple, 0)
-                    hi_lim = Backend.get_plot_max(self.test_info_list, tmp_tuple, 0)
-                    units = Backend.get_units(self.test_info_list, tmp_tuple, 0)
-                    if units.startswith('Unnamed'):
-                        units = ''
-                    tname_list.append(tmp_tuple[1])
-                    tnumber_list.append(tmp_tuple[0])
-                    hilimit_list.append(hi_lim)
-                    lolimit_list.append(low_lim)
-                    unit_vect_nam_list.append(units)
-            tmp_df.columns = [tname_list, hilimit_list, lolimit_list, unit_vect_nam_list, tnumber_list]
-            # In case file is open
-            try:
-                tmp_df.to_csv(sub_csv_name, index=False)
-                self.status_text.setText(
-                    str(os.path.basename(sub_csv_name) + " written successfully!"))
-                self.progress_bar.setValue(100)
-            except PermissionError:
-                self.status_text.setText(
-                    str("Please close " + os.path.basename(sub_csv_name)))
-                self.progress_bar.setValue(0)
-        else:
-            self.status_text.setText('Please select one or more tests and try again!')
-            self.progress_bar.setValue(0)
 
     def make_csv_transpose(self):
         self.progress_bar.setMinimum(0)
@@ -2339,95 +1553,6 @@ class Application(QMainWindow):  # QWidget):
         self._start_task(
             task, [self.transpose_csv_btn],
             show_complete_popup=False, on_done=_done)
-
-    # Get the summary results for all sites/each site in each test
-    def get_summary_table(self, all_test_data, test_info_list, num_of_sites, test_list, merge_sites, output_them_both, print_data):
-
-        parameters = ['TNum', 'Site', 'Units', 'Runs', 'Fails', 'LowLimit', 'HiLimit',
-                      'Min', 'Mean', 'Max', 'Range', 'STD', 'Cp', 'Cpl', 'Cpu', 'Cpk']
-
-        summary_results = []
-
-        df_csv = all_test_data
-
-        sdr_parse = self.sdr_parse
-
-        # Extract test data per site for later usage, to improve time performance
-        if (not merge_sites) or output_them_both:
-            # parameters[0] = 'Site'
-            site_test_data_dic = {}
-            for j in sdr_parse:
-                site_test_data_dic[str(j)] = df_csv[df_csv.SITE_NUM == j]
-
-        for i in range(0, len(test_list)):
-            # merge all sites data
-            all_data_array = df_csv.iloc[:, i + 16].to_numpy('float64')
-            ## Get rid of all no-string value to NaN, and replace to None
-            # all_data_array = pd.to_numeric(df_csv.iloc[:, i + 12], errors='coerce').to_numpy()
-            try:
-                all_data_array = all_data_array[~np.isnan(all_data_array)]
-            except Exception as e:
-                print(e)
-            if float('-inf') in all_data_array or float('inf') in all_data_array:
-                logging.warning("Found inf/-inf in data log!!!")
-                print("Warning: Found inf/-inf in data log!!!")
-                # all_data_array = np.nan_to_num(all_data_array)
-                all_data_array = all_data_array[~np.isinf(all_data_array)]
-
-            ## Get rid of (F) and conver to float on series
-            # all_data_array = df_csv.iloc[:, i + 12].str.replace(r'\(F\)', '').astype(float).to_numpy()
-
-            units = Backend.get_units(test_info_list, test_list[i], num_of_sites)
-
-            minimum = Backend.get_plot_min(test_info_list, test_list[i], num_of_sites)
-
-            maximum = Backend.get_plot_max(test_info_list, test_list[i], num_of_sites)
-
-            if merge_sites or output_them_both:
-                summary_results.append([test_list[i][0]] + Backend.site_array(
-                    all_data_array, minimum, maximum, 'ALL', units))
-            if (not merge_sites) or output_them_both:
-                for j in sdr_parse:
-                    site_test_data_df = site_test_data_dic[str(j)]
-                    site_test_data = site_test_data_df.iloc[:, i + 16].to_numpy('float64')
-
-                    ## Get rid of (F) and conver to float on series
-                    # site_test_data = pd.to_numeric(site_test_data_df.iloc[:, i + 12], errors='coerce').to_numpy()
-                    # Series.dropna() can remove NaN, but slower than numpy.isnan
-                    site_test_data = site_test_data[~np.isnan(site_test_data)]
-                    site_test_data = site_test_data[~np.isinf(site_test_data)]
-                    # Add loop data in analysis report
-                    if print_data: #'_LOOP' in self.file_path.upper():
-                        summary_results.append([test_list[i][0]] + Backend.site_array(
-                            site_test_data, minimum, maximum, j, units) + site_test_data.tolist())
-                    else:
-                        summary_results.append([test_list[i][0]] + Backend.site_array(
-                            site_test_data, minimum, maximum, j, units))
-            self.progress_bar.setValue(20 + int(i / len(test_list) * 50))
-        test_names = []
-
-        for i in range(0, len(test_list)):
-            # add for split multi-site
-            if merge_sites or output_them_both:
-                test_names.append(test_list[i][1])
-            if (not merge_sites) or output_them_both:
-                for j in range(0, len(sdr_parse)):
-                    test_names.append(test_list[i][1])
-
-            self.progress_bar.setValue(70 + int(i / len(test_list) * 10))
-
-        if print_data: #'_LOOP' in self.file_path.upper():
-            # 获取最大子列表的长度
-            max_length = max(len(sublist) for sublist in summary_results)
-            for i in range(0, max_length - 16):
-                parameters += ['LOOP' + str(i)]
-
-        table = pd.DataFrame(
-            summary_results, columns=parameters, index=test_names)
-
-        self.progress_bar.setValue(80)
-
-        return table
 
     # Given a set of data for each test, the full set of ptr data, the number of sites, and the list of names/tests
     # for the set of data needed, expect each item in this set of data to be plotted in a new figure test_info_list
@@ -2521,11 +1646,6 @@ class Application(QMainWindow):  # QWidget):
         ax.legend(loc='lower left', bbox_to_anchor=(0, 1.02))
         figure.tight_layout()
         self._show_plot_dialog([('Trendline', figure)])
-
-    def restore_menu(self):
-        self.generate_pdf_button.setEnabled(True)
-        self.select_test_menu.setEnabled(True)
-        self.limit_toggle.setEnabled(True)
 
     def on_progress(self, i):
         self.progress_bar.setValue(i)
