@@ -22,6 +22,36 @@ PDF_WRITE_MAX_RETRIES = 30
 PDF_WRITE_RETRY_INTERVAL = 1
 
 
+class FuncThread(QThread):
+    """Run a callable in a worker thread with progress and error signals.
+
+    The callable receives a progress callback accepting 0-100 integers. Its
+    return value is kept on ``result``; string results are also emitted through
+    ``notify_done``.
+    """
+
+    notify_progress_bar = Signal(int)
+    notify_error = Signal(str)
+    notify_done = Signal(str)
+
+    def __init__(self, func, progress_cb=None, parent=None):
+        QThread.__init__(self, parent)
+        self.func = func
+        self.progress_cb = progress_cb
+        self.result = None
+
+    def run(self):
+        try:
+            progress = (self.progress_cb if self.progress_cb is not None
+                        else self.notify_progress_bar.emit)
+            self.result = self.func(progress)
+            self.notify_done.emit(
+                self.result if isinstance(self.result, str) else '')
+        except Exception as exc:
+            logging.exception("Background task failed")
+            self.notify_error.emit(str(exc))
+
+
 # Attempt to utilize multithreading so the program doesn't feel like it's crashing every time I do literally anything
 class PdfWriterThread(QThread):
     notify_progress_bar = Signal(int)

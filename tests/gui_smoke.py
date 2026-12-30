@@ -11,10 +11,22 @@ import os
 import sys
 import tempfile
 import threading
+import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize, QUrl, QMimeData
 
 from stdf_reader import Threads, gui
+
+
+def wait_until(app, predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    app.processEvents()
+    return predicate()
 
 
 @contextlib.contextmanager
@@ -386,7 +398,7 @@ def test_p0_dialog_cancel(window):
             window.transpose_csv_btn.setEnabled(True)
 
 
-def test_p0_csv_load_and_paths(window):
+def test_p0_csv_load_and_paths(app, window):
     with tempfile.TemporaryDirectory() as tmpdir:
         csv_path = os.path.join(tmpdir, "sample_csv_log.csv")
         write_synthetic_csv(csv_path)
@@ -411,8 +423,7 @@ def test_p0_csv_load_and_paths(window):
                 assert popups, "invalid site list should show an error message"
             finally:
                 window.cherry_pick_toggled = False
-                window.selected_site_line_edit.setText(
-                    "Input selected site list here")
+                window.selected_site_line_edit.clear()
 
         # Failed load through open_text must not enable downstream actions.
         def _bad_load(*args, **kwargs):
@@ -485,13 +496,19 @@ def test_p0_csv_load_and_paths(window):
 
             window.file_path = os.path.join(tmpdir, "a.csv")
             window.generate_analysis_report()
+            assert wait_until(app, lambda: not window._active_threads), \
+                "analysis report task did not finish"
             window.generate_correlation_report()
+            assert wait_until(app, lambda: not window._active_threads), \
+                "correlation report task did not finish"
             saved_process = window.process_csv_file
             window.process_csv_file = \
                 lambda: (_ for _ in ()).throw(
                     AssertionError("s2s report must not reload CSV"))
             try:
                 window.generate_s2s_correlation_report()
+                assert wait_until(app, lambda: not window._active_threads), \
+                    "s2s report task did not finish"
             finally:
                 window.process_csv_file = saved_process
             window.select_test_for_subcsv_menu.Selectlist = \
@@ -559,6 +576,7 @@ def test_p0_csv_load_and_paths(window):
         # Restore a clean state for later checks.
         window.file_selected = False
         window.file_path = None
+        window.file_paths = []
         window.df_csv = gui.pd.DataFrame()
         window.test_info_list = []
         window.list_of_test_numbers = []
@@ -567,6 +585,358 @@ def test_p0_csv_load_and_paths(window):
         window.tname_list = []
         window.sdr_parse = []
         window.number_of_sites = None
+        window.last_output_path = None
+
+
+def test_p1_layout_theme_and_controls(app, window):
+    assert hasattr(gui, "APP_QSS"), "module-level APP_QSS is missing"
+    assert "#F8FAFC" in gui.APP_QSS and "#2563EB" in gui.APP_QSS
+    assert window.styleSheet() == gui.APP_QSS
+    assert window.minimumSize() == QSize(820, 420), window.minimumSize()
+    assert window.maximumWidth() > 820 and window.maximumHeight() > 420, \
+        "window must be resizable, not fixed-size"
+    assert window.width() >= 820 and window.height() >= 420
+    assert abs(window.windowOpacity() - 1.0) < 1e-6
+    assert window.window_title.font().family() != "Times"
+    assert window.status_text.font().family() != "Times"
+    assert window.window_title.objectName() == "windowTitle"
+    assert window.progress_bar.isTextVisible()
+    assert window.progress_bar.width() <= 220
+    assert hasattr(window, "size_grip")
+    assert hasattr(gui, "TitleBar"), "TitleBar class is missing"
+    assert window.title_bar.height() == 36
+    assert window.title_bar.isAncestorOf(window.button_about)
+    assert not window.button_about.icon().isNull()
+    assert "#F7D674" in window.button_about.styleSheet()
+    assert "mousePressEvent" in gui.TitleBar.__dict__
+    assert "mousePressEvent" not in gui.Application.__dict__, \
+        "main window must not drag from everywhere"
+
+    assert window.acceptDrops()
+    assert window.selected_site_line_edit.placeholderText() == \
+        "e.g. 0, 1 (one site per file)"
+    assert window.selected_site_line_edit.text() == ""
+
+    assert window.tabs.count() == 4
+    assert [window.tabs.tabText(i) for i in range(4)] == [
+        "Data Analysis", "Data Correlation", "Export / Extract", "Tools"]
+    tooltip = window.tabs.tabToolTip(2).lower()
+    assert "xlsx" in tooltip and "ascii" in tooltip, tooltip
+
+    # About easter egg still works and its typo is fixed.
+    popups = []
+    saved_info = gui.QMessageBox.information
+    gui.QMessageBox.information = staticmethod(
+        lambda *a, **k: popups.append(a))
+    try:
+        window.button_about.click()
+    finally:
+        gui.QMessageBox.information = saved_info
+    assert popups, "About button must trigger aboutecho"
+    about_text = " ".join(str(x) for x in popups[0])
+    assert "About" in about_text and "version" in about_text
+    assert "verion" not in about_text
+
+    # No action button/checkbox text may be truncated and nothing may spill
+    # outside its tab page, both at the default and minimum window sizes.
+    for width, height in ((860, 440), (820, 420)):
+        window.resize(width, height)
+        app.processEvents()
+        for index in range(window.tabs.count()):
+            window.tabs.setCurrentIndex(index)
+            app.processEvents()
+            page = window.tabs.currentWidget()
+            for child in page.children():
+                if isinstance(child, gui.QWidget) and child.isVisible():
+                    rect = child.geometry()
+                    assert rect.bottom() < page.height() and rect.right() < page.width(), \
+                        (window.tabs.tabText(index), child, rect,
+                         page.width(), page.height())
+            widgets = (window.findChildren(gui.QPushButton)
+                       + window.findChildren(gui.QCheckBox))
+            for widget in widgets:
+                if not widget.isVisible():
+                    continue
+                assert widget.width() + 1 >= widget.sizeHint().width(), \
+                    (f"truncated {widget.text()!r}: width={widget.width()} "
+                     f"hint={widget.sizeHint().width()}")
+    window.resize(860, 440)
+    app.processEvents()
+
+
+def test_p1_func_thread_and_async_reports(app, window):
+    assert hasattr(Threads, "FuncThread"), "Threads.FuncThread is missing"
+
+    progress, done, errors = [], [], []
+    def _work(cb):
+        cb(10)
+        cb(100)
+        return "finished!"
+
+    task = Threads.FuncThread(_work)
+    task.notify_progress_bar.connect(progress.append)
+    task.notify_done.connect(done.append)
+    task.notify_error.connect(errors.append)
+    task.run()
+    assert progress == [10, 100], progress
+    assert done == ["finished!"], done
+    assert errors == [], errors
+
+    saved_level = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        def _fail(cb):
+            raise RuntimeError("func boom")
+
+        fail_task = Threads.FuncThread(_fail)
+        fail_errors, fail_done = [], []
+        fail_task.notify_error.connect(fail_errors.append)
+        fail_task.notify_done.connect(fail_done.append)
+        fail_task.run()
+        assert fail_errors and "func boom" in fail_errors[0], fail_errors
+        assert fail_done == [], fail_done
+    finally:
+        logging.disable(saved_level)
+
+    def _run_scenario(method, button, started, release, patchers, verify):
+        button.setEnabled(True)
+        released = False
+        criticals = []
+        try:
+            with contextlib.ExitStack() as stack:
+                for obj, name, value in patchers:
+                    stack.enter_context(patched_attr(obj, name, value))
+                stack.enter_context(patched_attr(
+                    gui.QMessageBox, "critical",
+                    staticmethod(lambda *a, **k: criticals.append(a))))
+                method()
+                assert started.wait(2), method.__name__ + " did not start in background"
+                assert not button.isEnabled(), \
+                    method.__name__ + " must keep its button disabled while running"
+                release.set()
+                released = True
+                assert wait_until(app, lambda: not window._active_threads, 5), \
+                    method.__name__ + " background task did not finish"
+                app.processEvents()
+                assert not criticals, (method.__name__, criticals)
+                assert button.isEnabled(), \
+                    method.__name__ + " must re-enable its button after finishing"
+                verify()
+        finally:
+            if not released:
+                release.set()
+
+    # Analysis report
+    started, release = threading.Event(), threading.Event()
+    captured = {}
+    def fake_analysis(data, output_path=None, progress_cb=None):
+        captured["path"] = output_path
+        started.set()
+        assert release.wait(3)
+        progress_cb(55)
+
+    window.file_path = "/tmp/a.csv"
+    def verify_analysis():
+        assert captured["path"].startswith("/tmp/a_analysis_report_"), captured
+        assert "written successfully" in window.status_text.text()
+    _run_scenario(
+        window.generate_analysis_report, window.generate_summary_button,
+        started, release,
+        [(gui.stdf_analysis, "generate_analysis_report", fake_analysis)],
+        verify_analysis)
+
+    # Correlation report
+    started, release = threading.Event(), threading.Event()
+    def fake_correlation(data, output_path=None, progress_cb=None):
+        captured["correlation"] = output_path
+        started.set()
+        assert release.wait(3)
+        progress_cb(100)
+
+    window.file_path = "/tmp/a.csv"
+    def verify_correlation():
+        assert captured["correlation"].startswith("/tmp/a_correlation_report_"), captured
+        assert "written successfully" in window.status_text.text()
+    _run_scenario(
+        window.generate_correlation_report, window.generate_correlation_button,
+        started, release,
+        [(gui.stdf_analysis, "generate_correlation_report", fake_correlation)],
+        verify_correlation)
+
+    # Site-to-site correlation report
+    started, release = threading.Event(), threading.Event()
+    def fake_s2s(data, output_path=None, progress_cb=None):
+        captured["s2s"] = output_path
+        started.set()
+        assert release.wait(3)
+        return gui.pd.DataFrame({"x": [1]})
+
+    window.file_path = "/tmp/a.csv"
+    window.select_s2s_test_menu.setEnabled(False)
+    window.generate_heatmap_button.setEnabled(False)
+    def verify_s2s():
+        assert captured["s2s"].startswith("/tmp/a_s2s_correlation_table"), captured
+        assert not window.s2s_correlation_report_df.empty
+        assert window.select_s2s_test_menu.isEnabled()
+        assert window.generate_heatmap_button.isEnabled()
+        assert "written successfully" in window.status_text.text()
+    _run_scenario(
+        window.generate_s2s_correlation_report,
+        window.generate_correlation_button_s2s,
+        started, release,
+        [(gui.stdf_analysis, "generate_s2s_correlation_report", fake_s2s)],
+        verify_s2s)
+
+    # Transpose CSV
+    started, release = threading.Event(), threading.Event()
+    def fake_transpose(path, output_path=None):
+        captured["transpose"] = path
+        started.set()
+        assert release.wait(3)
+
+    window.file_path = "/tmp/a.csv"
+    def verify_transpose():
+        assert captured["transpose"] == "/tmp/a.csv", captured
+        assert window.status_text.text() == "Transposing CSV file, done."
+        assert window.last_output_path == "/tmp/a.csv_transposed.csv"
+    _run_scenario(
+        window.make_csv_transpose, window.transpose_csv_btn,
+        started, release,
+        [(gui.QFileDialog, "getOpenFileName",
+          staticmethod(lambda *a, **k: ("/tmp/a.csv", ""))),
+         (gui.stdf_analysis, "transpose_csv", fake_transpose)],
+        verify_transpose)
+
+    window.file_path = None
+    window.s2s_correlation_report_df = gui.pd.DataFrame()
+    window.last_output_path = None
+
+
+def test_p1_drag_drop_and_dataset_info(app, window):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = os.path.join(tmpdir, "drag_sample_csv_log.csv")
+        write_synthetic_csv(csv_path)
+        assert window._load_csv_files([csv_path]) is True
+        assert window.file_selected is True
+        info = window.dataset_info_label.text()
+        assert os.path.basename(csv_path) in info, info
+        assert "4 parts" in info and "2 sites" in info and "2 tests" in info, info
+        assert window.open_output_folder_button.isEnabled()
+
+        opened = []
+        saved_open = gui.QDesktopServices.openUrl
+        gui.QDesktopServices.openUrl = staticmethod(
+            lambda url: opened.append(url))
+        try:
+            window._open_output_folder()
+            assert opened and opened[-1].toLocalFile() == tmpdir, opened
+            window.last_output_path = os.path.join(tmpdir, "out", "report.xlsx")
+            window._open_output_folder()
+            assert opened[-1].toLocalFile() == os.path.join(tmpdir, "out"), opened
+        finally:
+            gui.QDesktopServices.openUrl = saved_open
+            window.last_output_path = None
+
+        csv_path2 = os.path.join(tmpdir, "second_csv_log.csv")
+        write_synthetic_csv(csv_path2)
+        assert window._load_csv_files([csv_path, csv_path2]) is True
+        info = window.dataset_info_label.text()
+        assert "(+1 more)" in info, info
+        assert "8 parts" in info, info
+
+        saved_level = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        failure_popups = []
+        try:
+            with patched_attr(gui.stdf_analysis, "load_csv_data",
+                              lambda *a, **k: (_ for _ in ()).throw(
+                                  ValueError("bad load"))), \
+                 patched_attr(gui.QMessageBox, "information",
+                              staticmethod(
+                                  lambda *a, **k: failure_popups.append(a))):
+                assert window._load_csv_files([csv_path]) is False
+        finally:
+            logging.disable(saved_level)
+        assert failure_popups, "failed load should inform the user"
+        assert window.dataset_info_label.text() == \
+            "No CSV loaded — drop .stdf or .csv files anywhere"
+        assert not window.open_output_folder_button.isEnabled()
+
+        calls = []
+        window._parse_stdf_to_csv = \
+            lambda paths: calls.append(("stdf", list(paths)))
+        window._load_csv_files = \
+            lambda paths: calls.append(("csv", list(paths)))
+        try:
+            window._handle_dropped_paths(["/tmp/a.stdf", "/tmp/b.stdf.gz"])
+            assert calls[-1] == ("stdf", ["/tmp/a.stdf", "/tmp/b.stdf.gz"]), calls
+            window._handle_dropped_paths(["/tmp/a.csv"])
+            assert calls[-1] == ("csv", ["/tmp/a.csv"]), calls
+            window._handle_dropped_paths(["/tmp/a.stdf", "/tmp/a.csv"])
+            assert len(calls) == 2, calls
+            assert "Unsupported" in window.status_text.text()
+
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile("/tmp/drop.stdf")])
+
+            class _DropEvent:
+                def __init__(self, mime_data):
+                    self._mime = mime_data
+                    self.accepted = False
+                    self.ignored = False
+
+                def mimeData(self):
+                    return self._mime
+
+                def acceptProposedAction(self):
+                    self.accepted = True
+
+                def ignore(self):
+                    self.ignored = True
+
+            enter = _DropEvent(mime)
+            window.dragEnterEvent(enter)
+            assert enter.accepted
+            drop = _DropEvent(mime)
+            window.dropEvent(drop)
+            assert drop.accepted
+            assert calls[-1] == ("stdf", ["/tmp/drop.stdf"]), calls
+        finally:
+            del window._parse_stdf_to_csv
+            del window._load_csv_files
+
+        saved_csv_cls = gui.CsvParseThread
+        saved_information = gui.QMessageBox.information
+        gui.CsvParseThread = FakeThread
+        gui.QMessageBox.information = staticmethod(lambda *a, **k: None)
+        try:
+            window.stdf_upload_button.setEnabled(True)
+            window._parse_stdf_to_csv(["/tmp/a.stdf"])
+            task = window.threaded_csv_parser
+            assert isinstance(task, FakeThread) and task.started
+            assert not window.stdf_upload_button.isEnabled()
+            task.notify_done.emit("ok")
+            task.finished.emit()
+            assert window.stdf_upload_button.isEnabled()
+            assert window.progress_bar.value() == 100
+        finally:
+            gui.CsvParseThread = saved_csv_cls
+            gui.QMessageBox.information = saved_information
+
+        # Restore clean state.
+        window.file_selected = False
+        window.file_path = None
+        window.file_paths = []
+        window.df_csv = gui.pd.DataFrame()
+        window.test_info_list = []
+        window.list_of_test_numbers = []
+        window.list_of_test_numbers_string = []
+        window.tnumber_list = []
+        window.tname_list = []
+        window.sdr_parse = []
+        window.number_of_sites = None
+        window.last_output_path = None
+        window._update_dataset_info()
 
 
 def main():
@@ -633,7 +1003,12 @@ def main():
     test_p0_plot_boundaries(window)
     test_p0_my_except_hook()
     test_p0_dialog_cancel(window)
-    test_p0_csv_load_and_paths(window)
+    test_p0_csv_load_and_paths(app, window)
+
+    # P1 regression coverage
+    test_p1_layout_theme_and_controls(app, window)
+    test_p1_func_thread_and_async_reports(app, window)
+    test_p1_drag_drop_and_dataset_info(app, window)
 
     window.close()
     app.quit()

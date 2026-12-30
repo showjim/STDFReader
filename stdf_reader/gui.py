@@ -26,7 +26,8 @@ from mpl_toolkits.mplot3d import Axes3D
 # from numba import jit
 from stdf_reader.Backend import Backend
 from stdf_reader.FileRead import FileReaders
-from stdf_reader.Threads import PdfWriterThread, CsvParseThread, XlsxParseThread, DiagParseThread, SingleRecParseThread
+from stdf_reader.Threads import (PdfWriterThread, CsvParseThread, XlsxParseThread,
+                                 DiagParseThread, SingleRecParseThread, FuncThread)
 from stdf_reader import analysis as stdf_analysis
 from stdf_reader import __version__ as Version
 
@@ -41,6 +42,208 @@ def _output_stem(file_path):
     if file_path.lower().endswith(suffix):
         return file_path[:-len(suffix)]
     return os.path.splitext(file_path)[0]
+
+
+ICON_CONVERT = '#16A34A'
+ICON_CONVERT_ACTIVE = '#15803D'
+ICON_ANALYZE = '#2563EB'
+ICON_ANALYZE_ACTIVE = '#1D4ED8'
+ICON_PLOT = '#DC2626'
+ICON_PLOT_ACTIVE = '#B91C1C'
+ICON_TOOL = '#334155'
+ICON_TOOL_ACTIVE = '#0F172A'
+
+APP_QSS = """
+QMainWindow {
+    background: #F8FAFC;
+}
+QWidget#centralWidget {
+    background: #F8FAFC;
+    color: #0F172A;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+QWidget#titleBar {
+    background: #FFFFFF;
+    border-bottom: 1px solid #E2E8F0;
+}
+QLabel#windowTitle {
+    color: #0F172A;
+    font-size: 14px;
+    font-weight: 600;
+}
+QLabel#statusText {
+    color: #475569;
+    font-weight: 500;
+}
+QLabel#datasetInfoLabel {
+    color: #64748B;
+    font-size: 12px;
+}
+QGroupBox {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 6px;
+    margin-top: 12px;
+    padding: 8px 12px 8px 12px;
+    color: #334155;
+    font-weight: 600;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0 6px;
+    background: #F8FAFC;
+    color: #334155;
+}
+QPushButton {
+    background: #FFFFFF;
+    color: #1E293B;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 3px 10px;
+    min-height: 18px;
+    font-weight: 500;
+}
+QPushButton:hover {
+    background: #F1F5F9;
+    border-color: #94A3B8;
+}
+QPushButton:pressed {
+    background: #E2E8F0;
+}
+QPushButton:disabled {
+    background: #F1F5F9;
+    color: #94A3B8;
+    border-color: #E2E8F0;
+}
+QPushButton#primaryButton {
+    background: #2563EB;
+    color: #FFFFFF;
+    border: 1px solid #1D4ED8;
+}
+QPushButton#primaryButton:hover {
+    background: #1D4ED8;
+}
+QPushButton#primaryButton:pressed {
+    background: #1E40AF;
+}
+QPushButton#primaryButton:disabled {
+    background: #BFDBFE;
+    color: #EFF6FF;
+    border-color: #BFDBFE;
+}
+QCheckBox {
+    color: #334155;
+    spacing: 6px;
+    background: transparent;
+    font-weight: 500;
+}
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 3px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+}
+QCheckBox::indicator:hover {
+    border-color: #2563EB;
+}
+QCheckBox::indicator:checked {
+    background: #2563EB;
+    border: 1px solid #2563EB;
+}
+QCheckBox::indicator:disabled {
+    background: #F1F5F9;
+    border-color: #E2E8F0;
+}
+QLineEdit, QComboBox {
+    background: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 3px 8px;
+    min-height: 18px;
+}
+QLineEdit:focus, QComboBox:focus {
+    border: 1px solid #2563EB;
+}
+QLineEdit:disabled, QComboBox:disabled {
+    background: #F1F5F9;
+    color: #94A3B8;
+    border-color: #E2E8F0;
+}
+QTabWidget::pane {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 6px;
+    top: -1px;
+}
+QTabBar::tab {
+    background: #E2E8F0;
+    color: #475569;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 5px 12px;
+    margin-right: 4px;
+    font-weight: 500;
+}
+QTabBar::tab:selected {
+    background: #FFFFFF;
+    color: #0F172A;
+    font-weight: 600;
+}
+QTabBar::tab:hover:!selected {
+    background: #CBD5E1;
+}
+QProgressBar {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 6px;
+    color: #334155;
+    font-size: 11px;
+    text-align: center;
+}
+QProgressBar::chunk {
+    background: #2563EB;
+    border-radius: 5px;
+}
+QSizeGrip {
+    background: transparent;
+    border: none;
+}
+"""
+
+
+class TitleBar(QWidget):
+    """Custom title bar that is the only region allowed to drag the window."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._drag_position = None
+        self.setObjectName('titleBar')
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(36)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_position = (
+                event.globalPosition().toPoint() - self.window().frameGeometry().topLeft())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._drag_position is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            self.window().move(event.globalPosition().toPoint() - self._drag_position)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_position = None
+        event.accept()
 
 
 ###################################################
@@ -58,7 +261,6 @@ class Application(QMainWindow):  # QWidget):
 
         # Have to read the imported .txt file but I'm not totally sure how
         self.data = None
-        self.m_drag = False
         self.number_of_sites = None
         self.list_of_test_numbers = []
         self.list_of_test_numbers_string = []
@@ -73,6 +275,8 @@ class Application(QMainWindow):  # QWidget):
         self.s2s_correlation_report_df = pd.DataFrame()
         self.file_paths = []
         self._active_threads = []
+        self.last_output_path = None
+        self.setAcceptDrops(True)
 
         # exitAct = QAction(QIcon('exit.png'), '&Exit', self)
         # exitAct.setShortcut('Ctrl+Q')
@@ -95,29 +299,29 @@ class Application(QMainWindow):  # QWidget):
         # Set the window title
         self.window_title = QLabel()
         self.window_title.setText('STDF Reader ' + Version)
-        self.window_title.setFont(QFont("Times", 14, weight=QFont.Weight.Bold))
+        self.window_title.setObjectName('windowTitle')
+        self.window_title.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.window_title_img = QLabel()
         self.window_title_img.setPixmap(self.pix)
-        # self.window_title_img.setGeometry(0, 100, 3, 3)
         self.window_title_img.setScaledContents(True)
-        self.window_title_img.setMaximumHeight(20)
-        self.window_title_img.setMaximumWidth(20)
-        # lb1 = QLabel(self)
-        # lb1.setGeometry(0, 250, 300, 200)
-        # lb1.setPixmap(pix)
-        # lb1.setStyleSheet("border: 2px solid red")
-        # lb1.setScaledContents(True)
+        self.window_title_img.setFixedSize(20, 20)
+        self.window_title_img.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self.button_close = QPushButton(qta.icon('mdi.window-close'), '')
         self.button_about = QPushButton(qta.icon('mdi.window-maximize'), '')
         self.button_mini = QPushButton(qta.icon('mdi.window-minimize'), '')
+        for button in (self.button_close, self.button_about, self.button_mini):
+            button.setFixedSize(26, 26)
+            button.setToolTip('')
         self.button_close.clicked.connect(self.close)
         self.button_about.clicked.connect(self.aboutecho)
         self.button_mini.clicked.connect(self.showMinimized)
 
         self.status_text = QLabel()
         self.status_text.setText('Welcome!')
-        self.status_text.setFont(QFont("Times", 12, weight=QFont.Weight.Bold))
+        self.status_text.setObjectName('statusText')
 
         self.step_1 = QGroupBox('Step 1: Convert to CSV')
 
@@ -125,22 +329,27 @@ class Application(QMainWindow):  # QWidget):
         # self.step_2.setTitle('Step 2: Upload CSV for Analysis')
 
         # Button to parse to .csv
-        self.stdf_upload_button = QPushButton(qta.icon('fa5s.file-csv', color='green', color_active='black'),
-                                              'Parse STD/STDF to .csv log')
+        self.stdf_upload_button = QPushButton(
+            qta.icon('fa5s.file-csv', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            'Parse STD/STDF to .csv log')
+        self.stdf_upload_button.setObjectName('primaryButton')
         self.stdf_upload_button.setToolTip(
             'Browse for stdf to create .csv file. This is helpful when doing data analysis')
         self.stdf_upload_button.clicked.connect(self.open_parsing_dialog_csv)
 
         # Button to upload the .txt file to work with
-        self.txt_upload_button = QPushButton(qta.icon('fa5s.file-upload', color='blue', color_active='black'),
-                                             'Upload parsed .csv file')
+        self.txt_upload_button = QPushButton(
+            qta.icon('fa5s.file-upload', color=ICON_ANALYZE, color_active=ICON_ANALYZE_ACTIVE),
+            'Upload parsed .csv file')
+        self.txt_upload_button.setObjectName('primaryButton')
         self.txt_upload_button.setToolTip(
             'Browse for the .csv file containing the parsed STDF data')
         self.txt_upload_button.clicked.connect(self.open_text)
 
         # Generates a summary of the loaded text
-        self.generate_summary_button = QPushButton(qta.icon('mdi.google-analytics', color='blue', color_active='black'),
-                                                   'Generate data analysis report')
+        self.generate_summary_button = QPushButton(
+            qta.icon('mdi.google-analytics', color=ICON_ANALYZE, color_active=ICON_ANALYZE_ACTIVE),
+            'Generate data analysis report')
         self.generate_summary_button.setToolTip(
             'Generate a .xlsx data analysis report for the uploaded parsed .csv')
         self.generate_summary_button.clicked.connect(self.generate_analysis_report)
@@ -151,8 +360,9 @@ class Application(QMainWindow):  # QWidget):
             'Select the tests to produce the PDF results for')
 
         # Button to generate the test results for the desired tests from the selected menu
-        self.generate_pdf_button = QPushButton(qta.icon('fa5s.file-pdf', color='red', color_active='black'),
-                                               'Generate .pdf from selected tests')
+        self.generate_pdf_button = QPushButton(
+            qta.icon('fa5s.file-pdf', color=ICON_PLOT, color_active=ICON_PLOT_ACTIVE),
+            'Generate .pdf from selected tests')
         self.generate_pdf_button.setToolTip(
             'Generate a .pdf file with the selected tests from the parsed .txt')
         self.generate_pdf_button.clicked.connect(self.plot_list_of_tests)
@@ -167,14 +377,15 @@ class Application(QMainWindow):  # QWidget):
         self.group_toggle.checkStateChanged.connect(self.group_by_file)
         self.group_toggled = False
 
-        self.plot_tests_button = QPushButton(qta.icon('mdi.trending-up', color='red', color_active='orange'),
-                                               'Plot Selected Tests')
+        self.plot_tests_button = QPushButton(
+            qta.icon('mdi.trending-up', color=ICON_PLOT, color_active=ICON_PLOT_ACTIVE),
+            'Plot Selected Tests')
         self.plot_tests_button.setToolTip('Plot Selected Tests\' Trendency')
         self.plot_tests_button.clicked.connect(self.plot_list_of_tests_on_one_figure)
 
         # Generates a correlation report for all sites of the loaded data
         self.generate_correlation_button = QPushButton(
-            qta.icon('mdi.file-compare', color='black', color_active='black'),
+            qta.icon('mdi.file-compare', color=ICON_ANALYZE, color_active=ICON_ANALYZE_ACTIVE),
             'Generate correlation report of multiple stdf files')
         self.generate_correlation_button.setToolTip(
             'Generate a .xlsx correlation report of 2 stdf files for the uploaded parsed .csv')
@@ -187,7 +398,7 @@ class Application(QMainWindow):  # QWidget):
         self.cherry_pick_toggled = False
         # Input the selected site list, split by comma
         self.selected_site_line_edit = QLineEdit()
-        self.selected_site_line_edit.setText("Input selected site list here")
+        self.selected_site_line_edit.setPlaceholderText("e.g. 0, 1 (one site per file)")
         self.selected_site_line_edit.setToolTip("Input the selected site list for each file, split by comma, one site per file")
 
         # toggle for enable analyse log with setting "Ignore Test Number"
@@ -210,7 +421,7 @@ class Application(QMainWindow):  # QWidget):
 
         # Generates a correlation report for site2site compare
         self.generate_correlation_button_s2s = QPushButton(
-            qta.icon('mdi.sitemap', color='yellow', color_active='black'),
+            qta.icon('mdi.sitemap', color=ICON_ANALYZE, color_active=ICON_ANALYZE_ACTIVE),
             'Generate correlation of Site2Site')
         self.generate_correlation_button_s2s.setToolTip(
             'Generate an Site2Site correlation report')
@@ -223,7 +434,7 @@ class Application(QMainWindow):  # QWidget):
 
         # Button to generate the s2s test results for the desired tests from the selected s2s menu
         self.generate_heatmap_button = QPushButton(
-            qta.icon('mdi.chart-scatter-plot', color='orange', color_active='black'),
+            qta.icon('mdi.chart-scatter-plot', color=ICON_PLOT, color_active=ICON_PLOT_ACTIVE),
             'Generate heatmap from selected Site2Site tests')
         self.generate_heatmap_button.setToolTip(
             'Generate a heatmap with the selected s2s tests from the parsed .csv')
@@ -231,8 +442,9 @@ class Application(QMainWindow):  # QWidget):
             lambda: self.make_s2s_correlation_heatmap(self.s2s_correlation_report_df))
 
         # Button to parse to atdf .xlsx
-        self.stdf_upload_button_xlsx = QPushButton(qta.icon('fa5s.file-excel', color='green', color_active='black'),
-                                                   'Parse STD/STDF to .xlsx table')
+        self.stdf_upload_button_xlsx = QPushButton(
+            qta.icon('fa5s.file-excel', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            'Parse STD/STDF to .xlsx table')
         self.stdf_upload_button_xlsx.setToolTip(
             'Browse for a file ending in .std to create a parsed .xlsx file')
         self.stdf_upload_button_xlsx.clicked.connect(self.open_parsing_dialog_xlsx)
@@ -245,8 +457,9 @@ class Application(QMainWindow):  # QWidget):
         self.select_stdf_rec_menu.currentTextChanged.connect(self.get_rec_name)  # 条目发生改变，发射信号，传递条目内容
         #self.select_stdf_rec_menu.textHighlighted.connect(self.get_rec_name)  # 在下拉列表中，鼠标移动到某个条目时发出信号，传递条目内容
         # Button to parse a single record type to atdf .csv
-        self.stdf_upload_button_single_rec = QPushButton(qta.icon('mdi.selection-search', color='green', color_active='black'),
-                                                   'Parse STD/STDF to .csv table')
+        self.stdf_upload_button_single_rec = QPushButton(
+            qta.icon('mdi.selection-search', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            'Parse STD/STDF to .csv table')
         self.stdf_upload_button_single_rec.setToolTip(
             'Browse for a file ending in .std to create a parsed .csv file')
         self.stdf_upload_button_single_rec.clicked.connect(self.open_parsing_single_rec)
@@ -257,31 +470,51 @@ class Application(QMainWindow):  # QWidget):
         self.select_test_for_subcsv_menu.setToolTip('Select the tests to produce the sub-CSV for analysis')
 
         # Extract a sub-CSV log
-        self.extract_subcsv = QPushButton(qta.icon('fa5s.file-csv', color='green', color_active='black'),
-                                          'Extract a sub-CSV log for chosen tests')
+        self.extract_subcsv = QPushButton(
+            qta.icon('fa5s.file-csv', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            'Extract a sub-CSV log for chosen tests')
         self.extract_subcsv.setToolTip('Extract a sub-CSV log for chosen tests')
         self.extract_subcsv.clicked.connect(self.make_subcsv_for_chosen_tests)
 
         # Convert STR/PSR to ASCII log
-        self.convert_SDTFV42007_to_ASCII = QPushButton(qta.icon('fa5s.file-csv', color='green', color_active='black'),
-                                          'Convert Diagnosis STDFV4-2007.1 to ASCII log')
+        self.convert_SDTFV42007_to_ASCII = QPushButton(
+            qta.icon('fa5s.file-csv', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            'Convert Diagnosis STDFV4-2007.1 to ASCII log')
         self.convert_SDTFV42007_to_ASCII.setToolTip('Convert STR/PSR to Mentor like ASCII log')
         self.convert_SDTFV42007_to_ASCII.clicked.connect(self.open_parsing_diagnosis_ascii)
 
         # Transpose CSV log
-        self.transpose_csv_btn = QPushButton(qta.icon('mdi6.table-column-width', color='green', color_active='black'),
-                                          'Convert table rows to columns')
+        self.transpose_csv_btn = QPushButton(
+            qta.icon('mdi6.table-column-width', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            'Convert table rows to columns')
         self.transpose_csv_btn.setToolTip('Convert table rows to columns')
         self.transpose_csv_btn.clicked.connect(self.make_csv_transpose)
 
         self.progress_bar = QProgressBar()
+        self.dataset_info_label = QLabel(
+            'No CSV loaded — drop .stdf or .csv files anywhere')
+        self.dataset_info_label.setObjectName('datasetInfoLabel')
+        self.open_output_folder_button = QPushButton(
+            qta.icon('fa5s.folder-open', color=ICON_TOOL, color_active=ICON_TOOL_ACTIVE),
+            'Open Output Folder')
+        self.open_output_folder_button.setToolTip(
+            'Open the folder of the loaded CSV or the last generated output')
+        self.open_output_folder_button.setEnabled(False)
+        self.open_output_folder_button.clicked.connect(self._open_output_folder)
 
-        self.WINDOW_SIZE = (750, 350)
+        for button in (
+                self.stdf_upload_button, self.txt_upload_button,
+                self.generate_summary_button, self.generate_pdf_button,
+                self.plot_tests_button, self.generate_correlation_button,
+                self.generate_correlation_button_s2s, self.generate_heatmap_button,
+                self.stdf_upload_button_xlsx, self.stdf_upload_button_single_rec,
+                self.extract_subcsv, self.convert_SDTFV42007_to_ASCII,
+                self.transpose_csv_btn):
+            button.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
         self.file_path = None
         self.text_file_location = self.file_path
-
-        self.setFixedSize(self.WINDOW_SIZE[0], self.WINDOW_SIZE[1]) #.setBaseSize(self.WINDOW_SIZE[0], self.WINDOW_SIZE[1])
-        self.center()
         self.setWindowTitle('STDF Reader ' + Version)
 
         self.selected_tests = []
@@ -331,91 +564,127 @@ class Application(QMainWindow):  # QWidget):
 
     # Tab for data analysis
     def tab_data_analysis(self):
-        layout = QGridLayout()
-        layout.addWidget(self.generate_summary_button, 0, 0, 1, 4)
-        layout.addWidget(self.select_test_menu, 1, 0, 1, 4)
-        layout.addWidget(self.generate_pdf_button, 2, 0)
-        layout.addWidget(self.limit_toggle, 2, 1)
-        layout.addWidget(self.group_toggle, 2, 2)
-        layout.addWidget(self.plot_tests_button, 2, 3)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
+        layout.addWidget(self.generate_summary_button)
+        layout.addWidget(self.select_test_menu)
+        button_row = QHBoxLayout()
+        button_row.setSpacing(8)
+        button_row.addWidget(self.generate_pdf_button, 1)
+        button_row.addWidget(self.plot_tests_button, 1)
+        layout.addLayout(button_row)
+        toggle_row = QHBoxLayout()
+        toggle_row.setSpacing(16)
+        toggle_row.addWidget(self.limit_toggle)
+        toggle_row.addWidget(self.group_toggle)
+        toggle_row.addStretch(1)
+        layout.addLayout(toggle_row)
+        layout.addStretch(1)
         self.data_analysis_tab.setLayout(layout)
 
     # Tab for data correlation
     def tab_data_correlation(self):
-        layout = QGridLayout()
-        layout.addWidget(self.generate_correlation_button, 0, 0)
-        layout.addWidget(self.generate_correlation_button_s2s, 0, 1)
-        layout.addWidget(self.select_s2s_test_menu, 1, 0, 1, 2)
-        layout.addWidget(self.generate_heatmap_button, 2, 0)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
+        button_row = QHBoxLayout()
+        button_row.setSpacing(8)
+        button_row.addWidget(self.generate_correlation_button, 1)
+        button_row.addWidget(self.generate_correlation_button_s2s, 1)
+        layout.addLayout(button_row)
+        layout.addWidget(self.select_s2s_test_menu)
+        heatmap_row = QHBoxLayout()
+        heatmap_row.addWidget(self.generate_heatmap_button, 1)
+        layout.addLayout(heatmap_row)
+        layout.addStretch(1)
         self.correlation_tab.setLayout(layout)
 
-    # Tab for ATDF
+    # Tab for ATDF / export & extract
     def tab_atdf(self):
-        layout = QGridLayout()
-        layout.addWidget(self.stdf_upload_button_xlsx, 0, 0)
-        layout.addWidget(self.convert_SDTFV42007_to_ASCII, 0, 1)
-        # layout.addWidget(self.select_test_for_subcsv_menu, 1, 0, 1, 2)
-        # layout.addWidget(self.extract_subcsv, 2, 0)
-        layout.addWidget(self.select_stdf_rec_menu, 1, 0, 1, 1)
-        layout.addWidget(self.stdf_upload_button_single_rec, 1, 1, 1, 1)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
+        export_row = QHBoxLayout()
+        export_row.setSpacing(8)
+        export_row.addWidget(self.stdf_upload_button_xlsx, 1)
+        export_row.addWidget(self.convert_SDTFV42007_to_ASCII, 1)
+        layout.addLayout(export_row)
+        record_row = QHBoxLayout()
+        record_row.setSpacing(8)
+        record_row.addWidget(self.select_stdf_rec_menu)
+        record_row.addWidget(self.stdf_upload_button_single_rec, 1)
+        layout.addLayout(record_row)
+        layout.addStretch(1)
         self.to_atdf_tab.setLayout(layout)
 
     # Tab for tools
     def tab_tools(self):
-        layout = QGridLayout()
-        layout.addWidget(self.select_test_for_subcsv_menu, 0, 0)
-        layout.addWidget(self.extract_subcsv, 2, 0)
-        layout.addWidget(self.transpose_csv_btn, 2, 1)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
+        layout.addWidget(self.select_test_for_subcsv_menu)
+        tools_row = QHBoxLayout()
+        tools_row.setSpacing(8)
+        tools_row.addWidget(self.extract_subcsv, 1)
+        tools_row.addWidget(self.transpose_csv_btn, 1)
+        layout.addLayout(tools_row)
+        layout.addStretch(1)
         self.tools_tab.setLayout(layout)
 
     # Main interface method
     def main_window(self):
-        # self.setGeometry(300, 300, 300, 200)
-        # self.resize(900, 700)
-        self.setFixedSize(self.WINDOW_SIZE[0], self.WINDOW_SIZE[1])
+        self.setMinimumSize(820, 420)
+        self.resize(860, 440)
         self.setWindowTitle('STDF Reader ' + Version)
 
-        # Layout
-        layout = QGridLayout()
+        self.title_bar = TitleBar()
+        title_layout = QHBoxLayout(self.title_bar)
+        title_layout.setContentsMargins(10, 0, 6, 0)
+        title_layout.setSpacing(8)
+        title_layout.addWidget(self.window_title_img)
+        title_layout.addWidget(self.window_title)
+        title_layout.addStretch(1)
+        title_layout.addWidget(self.button_mini)
+        title_layout.addWidget(self.button_about)
+        title_layout.addWidget(self.button_close)
 
-        # Adds the widgets together in the grid
-        # self.window_title.setAlignment(Qt.AlignCenter)
-        # self.window_title_img.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.window_title_img, 0, 11, 1, 1)
-        layout.addWidget(self.window_title, 0, 12, 1, 10)
-        layout.addWidget(self.button_mini, 0, 29, 1, 1)
-        layout.addWidget(self.button_about, 0, 30, 1, 1)
-        layout.addWidget(self.button_close, 0, 31, 1, 1)
-        layout.addWidget(self.status_text, 1, 0, 1, 32)
-        # layout.addWidget(self.stdf_upload_button_xlsx, 2, 0, 1, 16)
-        # layout.addWidget(self.test_frame, 2, 0, 2, 16)
+        steps_layout = QHBoxLayout()
+        steps_layout.setSpacing(10)
 
-        # vbox = QVBoxLayout()
-        # vbox.addWidget(self.stdf_upload_button)
-        # vbox.addWidget(self.cherry_pick_toggle)
-        # vbox.addWidget(self.selected_site_line_edit)
-        # self.step_1.setLayout(vbox)
-        # layout.addWidget(self.step_1, 2, 0, 4, 16)
-        vbox = QGridLayout()
-        vbox.addWidget(self.ignore_TNUM_toggle, 2, 0, 1, 3)
-        vbox.addWidget(self.ignore_chnum_toggle, 2, 4, 1, 4)
-        vbox.addWidget(self.output_one_file_toggle, 2, 8, 1, 8)
-        vbox.addWidget(self.stdf_upload_button,3,0,1,16)
-        # vbox.addWidget(self.cherry_pick_toggle,3,0,1,8)
-        # vbox.addWidget(self.selected_site_line_edit,3,8,1,8)
-        self.step_1.setLayout(vbox)
-        layout.addWidget(self.step_1, 2, 0, 3, 16)
+        step_1_layout = QVBoxLayout()
+        step_1_layout.setContentsMargins(10, 12, 10, 10)
+        step_1_layout.setSpacing(6)
+        step_1_checks = QHBoxLayout()
+        step_1_checks.setSpacing(12)
+        step_1_checks.addWidget(self.ignore_TNUM_toggle)
+        step_1_checks.addWidget(self.ignore_chnum_toggle)
+        step_1_checks.addStretch(1)
+        step_1_layout.addLayout(step_1_checks)
+        step_1_layout.addWidget(self.output_one_file_toggle)
+        step_1_layout.addWidget(self.stdf_upload_button)
+        self.step_1.setLayout(step_1_layout)
+        self.step_1.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
-        # layout.addWidget(self.stdf_upload_button, 3, 3, 1, 12)
-        vbox2 = QGridLayout()
-        vbox2.addWidget(self.cherry_pick_toggle, 2, 0, 1, 7)
-        vbox2.addWidget(self.selected_site_line_edit, 2, 8, 1, 8)
-        vbox2.addWidget(self.txt_upload_button,3,0,1,16)
-        self.step_2.setLayout(vbox2)
-        layout.addWidget(self.step_2, 2, 16, 3, 16)
-        # layout.addWidget(self.txt_upload_button, 3, 18, 1, 12)
+        step_2_layout = QVBoxLayout()
+        step_2_layout.setContentsMargins(10, 12, 10, 10)
+        step_2_layout.setSpacing(6)
+        cherry_row = QHBoxLayout()
+        cherry_row.setSpacing(8)
+        cherry_row.addWidget(self.cherry_pick_toggle)
+        cherry_row.addWidget(self.selected_site_line_edit, 1)
+        step_2_layout.addLayout(cherry_row)
+        step_2_layout.addWidget(self.txt_upload_button)
+        step_2_layout.addStretch(1)
+        self.step_2.setLayout(step_2_layout)
+        self.step_2.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
-        tabs = QTabWidget(self)
+        steps_layout.addWidget(self.step_1, 1)
+        steps_layout.addWidget(self.step_2, 1)
+
+        self.tabs = QTabWidget(self)
         self.data_analysis_tab = QWidget()
         self.correlation_tab = QWidget()
         self.to_atdf_tab = QWidget()
@@ -424,32 +693,62 @@ class Application(QMainWindow):  # QWidget):
         self.tab_data_correlation()
         self.tab_atdf()
         self.tab_tools()
-        tabs.addTab(self.data_analysis_tab, 'Data Analysis')
-        tabs.addTab(self.correlation_tab, 'Data Correlation')
-        tabs.addTab(self.to_atdf_tab, 'To ATDF')
-        tabs.addTab(self.tools_tab, 'Some Tools')
-        layout.addWidget(tabs, 6, 0, 4, 32)
-        layout.addWidget(self.progress_bar, 11, 0, 1, 32)
+        self.tabs.addTab(self.data_analysis_tab, 'Data Analysis')
+        self.tabs.addTab(self.correlation_tab, 'Data Correlation')
+        self.tabs.addTab(self.to_atdf_tab, 'Export / Extract')
+        self.tabs.addTab(self.tools_tab, 'Tools')
+        self.tabs.setTabToolTip(
+            2, 'Export STDF to XLSX / ASCII or extract a single record type')
+        self.tabs.setTabToolTip(
+            3, 'Extract a sub-CSV or transpose a CSV table')
 
-        # Create an QWidget, and use layout_grid
-        widget = QWidget()
-        widget.setLayout(layout)
-        # Set 'widget' as central widget
-        self.setCentralWidget(widget)
+        info_layout = QHBoxLayout()
+        info_layout.setContentsMargins(2, 0, 2, 0)
+        info_layout.setSpacing(8)
+        self.dataset_info_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        info_layout.addWidget(self.dataset_info_label, 1)
+        info_layout.addWidget(self.open_output_folder_button)
+
+        status_layout = QHBoxLayout()
+        status_layout.setContentsMargins(2, 0, 2, 2)
+        status_layout.setSpacing(10)
+        self.status_text.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        status_layout.addWidget(self.status_text, 1)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFixedWidth(180)
+        self.progress_bar.setFixedHeight(18)
+        status_layout.addWidget(
+            self.progress_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.size_grip = QSizeGrip(self)
+        self.size_grip.setFixedSize(16, 16)
+        status_layout.addWidget(
+            self.size_grip, 0, Qt.AlignmentFlag.AlignBottom)
+
+        central = QWidget()
+        central.setObjectName('centralWidget')
+        central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(10, 8, 10, 10)
+        root_layout.setSpacing(8)
+        root_layout.addWidget(self.title_bar)
+        root_layout.addLayout(steps_layout)
+        root_layout.addWidget(self.tabs, 1)
+        root_layout.addLayout(info_layout)
+        root_layout.addLayout(status_layout)
+        self.setCentralWidget(central)
 
         self.button_close.setStyleSheet(
-            '''QPushButton{background:#F76677;border-radius:5px;}QPushButton:hover{background:red;}''')
+            '''QPushButton{background:#F76677;border-radius:5px;border:none;padding:0;}QPushButton:hover{background:red;}''')
         self.button_about.setStyleSheet(
-            '''QPushButton{background:#F7D674;border-radius:5px;}QPushButton:hover{background:yellow;}''')
+            '''QPushButton{background:#F7D674;border-radius:5px;border:none;padding:0;}QPushButton:hover{background:yellow;}''')
         self.button_mini.setStyleSheet(
-            '''QPushButton{background:#6DDF6D;border-radius:5px;}QPushButton:hover{background:green;}''')
+            '''QPushButton{background:#6DDF6D;border-radius:5px;border:none;padding:0;}QPushButton:hover{background:green;}''')
 
-        self.setWindowOpacity(0.95)  # 设置窗口透明度
+        self.setStyleSheet(APP_QSS)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)  # 隐藏边框
-        pe = QPalette()
-        self.setAutoFillBackground(True)
-        pe.setColor(QPalette.ColorRole.Window, QColor(Qt.GlobalColor.lightGray))
-        self.setPalette(pe)
+        self.center()
 
         # Window settings
         self.show()
@@ -467,23 +766,6 @@ class Application(QMainWindow):  # QWidget):
             center_point = screen.availableGeometry().center()
             window.moveCenter(center_point)
             self.move(window.topLeft())
-
-    # 重写三个方法使我们的Example窗口支持拖动,上面参数window就是拖动对象
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.m_drag = True
-            self.m_DragPosition = event.globalPosition().toPoint() - self.pos()
-            event.accept()
-            self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
-
-    def mouseMoveEvent(self, event):
-        if self.m_drag:
-            self.move(event.globalPosition().toPoint() - self.m_DragPosition)
-            event.accept()
-
-    def mouseReleaseEvent(self, event):
-        self.m_drag = False
-        self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 
     # Opens and reads a file to parse the data
     def open_parsing_dialog(self):
@@ -524,12 +806,7 @@ class Application(QMainWindow):  # QWidget):
             return
 
         self.status_text.update()
-        self.threaded_csv_parser = CsvParseThread(
-            paths, self.ignore_TNUM_toggled, self.output_one_file_toggled,
-            self.ignore_chnum_toggled)
-        self.threaded_csv_parser.notify_progress_bar.connect(self.on_progress)
-        self.threaded_csv_parser.notify_status_text.connect(self.on_update_text)
-        self._start_task(self.threaded_csv_parser, [self.stdf_upload_button])
+        self._parse_stdf_to_csv(paths)
 
     # Opens and reads a file to parse the data to an xlsx
     def open_parsing_dialog_xlsx(self):
@@ -593,7 +870,7 @@ class Application(QMainWindow):  # QWidget):
         self.threaded_diagnosis_parser.notify_status_text.connect(self.on_update_text)
         self._start_task(self.threaded_diagnosis_parser, [self.convert_SDTFV42007_to_ASCII])
 
-    def _start_task(self, thread, disable_widgets, show_complete_popup=True):
+    def _start_task(self, thread, disable_widgets, show_complete_popup=True, on_done=None):
         """Start a worker thread with uniform progress, error, and cleanup handling."""
         if disable_widgets is None:
             disable_widgets = []
@@ -608,6 +885,8 @@ class Application(QMainWindow):  # QWidget):
             self.progress_bar.setValue(100)
             if message:
                 self.status_text.setText(message)
+            if on_done is not None:
+                on_done(message)
             if show_complete_popup:
                 QMessageBox.information(
                     self, 'Go ahead, bro', 'Parse Complete !',
@@ -703,8 +982,8 @@ class Application(QMainWindow):  # QWidget):
     def process_csv_file(self):
         cherry_pick_sites = None
         if self.cherry_pick_toggled:
-            text = self.selected_site_line_edit.text()
-            if text != "Input selected site list here":
+            text = self.selected_site_line_edit.text().strip()
+            if text:
                 raw_sites = text.replace('-', ' ').replace(';', ' ').replace(',', ' ').split()
                 if len(self.file_paths) != len(raw_sites):
                     QMessageBox.information(
@@ -764,8 +1043,8 @@ class Application(QMainWindow):  # QWidget):
 
             if self.cherry_pick_toggled:
                 site_list = []
-                text = self.selected_site_line_edit.text()
-                if self.cherry_pick_toggled and text != "Input selected site list here":
+                text = self.selected_site_line_edit.text().strip()
+                if self.cherry_pick_toggled and text:
                     site_list = text.replace('-', ' ').replace(';', ' ').replace(',', ' ').split()
                     if len(self.file_paths) != len(site_list):
                         QMessageBox.information(
@@ -825,6 +1104,84 @@ class Application(QMainWindow):  # QWidget):
                 self, 'Warning', "Empty line in loaded file!",
                 QMessageBox.StandardButton.Ok)
 
+    def _update_dataset_info(self):
+        if not self.file_selected or self.df_csv is None or self.df_csv.empty:
+            self.dataset_info_label.setText(
+                'No CSV loaded — drop .stdf or .csv files anywhere')
+            return
+        n_files = len(self.file_paths)
+        if n_files > 1:
+            loaded_desc = f"{os.path.basename(self.file_paths[0])} (+{n_files - 1} more)"
+        else:
+            loaded_desc = os.path.basename(self.file_path or '')
+        n_parts = len(self.df_csv)
+        n_sites = len(self.sdr_parse) if self.sdr_parse is not None else 0
+        n_tests = len(self.list_of_test_numbers_string)
+        self.dataset_info_label.setText(
+            f"Loaded: {loaded_desc}  |  {n_parts} parts · {n_sites} sites · {n_tests} tests")
+
+    def _remember_output(self, output_path):
+        if not output_path:
+            return
+        self.last_output_path = output_path
+        self.open_output_folder_button.setEnabled(True)
+
+    def _open_output_folder(self):
+        if self.last_output_path:
+            base = self.last_output_path
+        elif self.file_path:
+            base = self.file_path
+        else:
+            base = os.getcwd()
+        folder = os.path.dirname(base) or os.getcwd()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def _parse_stdf_to_csv(self, paths):
+        paths = [p for p in paths if p]
+        if not paths:
+            self.status_text.setText('Please select a file')
+            return
+        self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
+        self.status_text.setText('Parsing to .csv file, please wait...')
+        self.threaded_csv_parser = CsvParseThread(
+            paths, self.ignore_TNUM_toggled, self.output_one_file_toggled,
+            self.ignore_chnum_toggled)
+        self.threaded_csv_parser.notify_progress_bar.connect(self.on_progress)
+        self.threaded_csv_parser.notify_status_text.connect(self.on_update_text)
+        self._start_task(self.threaded_csv_parser, [self.stdf_upload_button])
+
+    def _handle_dropped_paths(self, paths):
+        paths = [p for p in paths if p]
+        if not paths:
+            self.status_text.setText('No files dropped')
+            return
+        stdf_extensions = ('.stdf', '.std', '.stdf.gz', '.std.gz')
+        lowered = [p.lower() for p in paths]
+        if all(p.endswith(stdf_extensions) for p in lowered):
+            self._parse_stdf_to_csv(paths)
+        elif all(p.endswith('.csv') for p in lowered):
+            self._load_csv_files(paths)
+        else:
+            self.status_text.setText(
+                'Unsupported file type. Drop .stdf, .std, .stdf.gz, .std.gz, or .csv files.')
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        mime = event.mimeData()
+        if not mime.hasUrls():
+            event.ignore()
+            return
+        paths = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+        event.acceptProposedAction()
+        self._handle_dropped_paths(paths)
+
     # Opens and reads a file to parse the data. Much of this is what was done in main() from the text version
     def open_text(self):
         # Only accepts text files
@@ -834,89 +1191,100 @@ class Application(QMainWindow):  # QWidget):
         filepath = QFileDialog.getOpenFileNames(
             caption='Open .csv File', filter=filterboi, options=QFileDialog.Option.DontUseNativeDialog)
 
-        self.file_paths = filepath[0]
-
-        # Because you can open it and select nothing smh
-        if len(self.file_paths) > 0:
-            self.file_path = self.file_paths[0]
-            self.txt_upload_button.setEnabled(False)
-
-            self.progress_bar.setValue(0)
-            # initial key data variables
-            self.df_csv = pd.DataFrame()
-            self.list_of_test_numbers = []
-            self.list_of_duplicate_test_numbers = []
-            startt = time.time()
-            loaded = True
-
-            if self.file_path.endswith(".txt"):
-                pass
-            elif self.file_path.endswith(".std"):
-                pass
-            elif self.file_path.endswith(".csv"):
-                loaded = self.process_csv_file()
-
-            endt = time.time()
-            print('读取时间：', endt - startt)
-            logging.info('Debug message: ' + '读取时间：' + str(endt - startt))
-            # sdr_parse = self.sdr_data[0].split("|")
-
-            if not loaded:
-                self.file_selected = False
-                self.txt_upload_button.setEnabled(True)
-                self.progress_bar.setMaximum(100)
-                self.progress_bar.setValue(0)
-                self.generate_pdf_button.setEnabled(False)
-                self.select_test_menu.setEnabled(False)
-                self.generate_summary_button.setEnabled(False)
-                self.limit_toggle.setEnabled(False)
-                self.group_toggle.setEnabled(False)
-                self.plot_tests_button.setEnabled(False)
-                self.generate_correlation_button.setEnabled(False)
-                self.generate_correlation_button_s2s.setEnabled(False)
-                self.select_s2s_test_menu.setEnabled(False)
-                self.generate_heatmap_button.setEnabled(False)
-                self.select_test_for_subcsv_menu.setEnabled(False)
-                self.extract_subcsv.setEnabled(False)
-                return
-
-            self.progress_bar.setValue(35)
-
-            self.file_selected = True
-
-            self.select_test_menu.loadItems(self.list_of_test_numbers_string)
-            self.select_s2s_test_menu.loadItems(self.list_of_test_numbers_string)
-            self.select_test_for_subcsv_menu.loadItems(self.list_of_test_numbers_string)
-
-            self.selected_tests = []
-
-            # log parsed document, if duplicate test number exist, show warning !
-            if len(self.list_of_duplicate_test_numbers) > 0:
-                self.status_text.setText(
-                    'Parsed .csv uploaded! But Duplicate Test Number Found! Please Check \'duplicate_test_number.csv\'')
-            else:
-                self.status_text.setText('Parsed .csv uploaded!')
-
-            self.progress_bar.setValue(100)
-            self.txt_upload_button.setEnabled(True)
-            self.generate_pdf_button.setEnabled(True)
-            self.select_test_menu.setEnabled(True)
-            self.generate_summary_button.setEnabled(True)
-            self.limit_toggle.setEnabled(True)
-            self.group_toggle.setEnabled(True)
-            self.plot_tests_button.setEnabled(True)
-
-            self.generate_correlation_button.setEnabled(True)
-            self.generate_correlation_button_s2s.setEnabled(True)
-            self.select_s2s_test_menu.setEnabled(False)
-            self.generate_heatmap_button.setEnabled(False)
-
-            self.select_test_for_subcsv_menu.setEnabled(True)
-            self.extract_subcsv.setEnabled(True)
-
-        else:
-
+        paths = filepath[0]
+        if not paths:
             self.status_text.setText('Please select a file')
+            return
+        self._load_csv_files(paths)
+
+    def _load_csv_files(self, paths):
+        paths = [p for p in paths if p]
+        if not paths:
+            self.status_text.setText('Please select a file')
+            return False
+        self.file_paths = list(paths)
+        self.file_path = paths[0]
+        self.txt_upload_button.setEnabled(False)
+
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
+        # initial key data variables
+        self.df_csv = pd.DataFrame()
+        self.list_of_test_numbers = []
+        self.list_of_duplicate_test_numbers = []
+        startt = time.time()
+        loaded = True
+
+        if self.file_path.endswith(".txt"):
+            pass
+        elif self.file_path.endswith(".std"):
+            pass
+        elif self.file_path.endswith(".csv"):
+            loaded = self.process_csv_file()
+        else:
+            loaded = False
+
+        endt = time.time()
+        print('读取时间：', endt - startt)
+        logging.info('Debug message: ' + '读取时间：' + str(endt - startt))
+        # sdr_parse = self.sdr_data[0].split("|")
+
+        if not loaded:
+            self.file_selected = False
+            self.txt_upload_button.setEnabled(True)
+            self.progress_bar.setMaximum(100)
+            self.progress_bar.setValue(0)
+            for widget in (
+                    self.generate_pdf_button, self.select_test_menu,
+                    self.generate_summary_button, self.limit_toggle,
+                    self.group_toggle, self.plot_tests_button,
+                    self.generate_correlation_button,
+                    self.generate_correlation_button_s2s,
+                    self.select_s2s_test_menu, self.generate_heatmap_button,
+                    self.select_test_for_subcsv_menu, self.extract_subcsv):
+                widget.setEnabled(False)
+            self.selected_site_line_edit.setEnabled(False)
+            self.last_output_path = None
+            self.open_output_folder_button.setEnabled(False)
+            self._update_dataset_info()
+            return False
+
+        self.progress_bar.setValue(35)
+
+        self.file_selected = True
+
+        self.select_test_menu.loadItems(self.list_of_test_numbers_string)
+        self.select_s2s_test_menu.loadItems(self.list_of_test_numbers_string)
+        self.select_test_for_subcsv_menu.loadItems(self.list_of_test_numbers_string)
+
+        self.selected_tests = []
+
+        # log parsed document, if duplicate test number exist, show warning !
+        if len(self.list_of_duplicate_test_numbers) > 0:
+            self.status_text.setText(
+                'Parsed .csv uploaded! But Duplicate Test Number Found! Please Check \'duplicate_test_number.csv\'')
+        else:
+            self.status_text.setText('Parsed .csv uploaded!')
+
+        self.progress_bar.setValue(100)
+        self.txt_upload_button.setEnabled(True)
+        self.generate_pdf_button.setEnabled(True)
+        self.select_test_menu.setEnabled(True)
+        self.generate_summary_button.setEnabled(True)
+        self.limit_toggle.setEnabled(True)
+        self.group_toggle.setEnabled(True)
+        self.plot_tests_button.setEnabled(True)
+
+        self.generate_correlation_button.setEnabled(True)
+        self.generate_correlation_button_s2s.setEnabled(True)
+        self.select_s2s_test_menu.setEnabled(False)
+        self.generate_heatmap_button.setEnabled(False)
+
+        self.select_test_for_subcsv_menu.setEnabled(True)
+        self.extract_subcsv.setEnabled(True)
+        self.open_output_folder_button.setEnabled(True)
+        self._update_dataset_info()
+        return True
 
     # find out the duplicate test number with differnet test name
     def list_duplicates_of(self, seq, item, start_index):  # start_index is to reduce the complex
@@ -941,18 +1309,31 @@ class Application(QMainWindow):  # QWidget):
         analysis_report_name = str(
             _output_stem(self.file_path) + "_analysis_report_" + nowTime + ".xlsx")
         self.status_text.setText(
-            str(analysis_report_name + " is generating..."))
-
+            str(os.path.basename(analysis_report_name) + " is generating..."))
+        self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
         data = self._to_stdf_data()
-        try:
-            stdf_analysis.generate_analysis_report(
-                data, analysis_report_name, lambda pct: self.progress_bar.setValue(pct))
+
+        def _work(progress_cb):
+            try:
+                stdf_analysis.generate_analysis_report(
+                    data, analysis_report_name, progress_cb)
+            except xlsxwriter.exceptions.FileCreateError:
+                raise RuntimeError(
+                    "Please close " + os.path.basename(analysis_report_name))
+
+        task = FuncThread(_work)
+        task.notify_progress_bar.connect(self.on_progress)
+
+        def _done(_message):
             self.status_text.setText(
                 str(os.path.basename(analysis_report_name) + " written successfully!"))
-        except xlsxwriter.exceptions.FileCreateError:
-            self.status_text.setText(
-                str("Please close " + os.path.basename(analysis_report_name)))
-            self.progress_bar.setValue(0)
+            self._remember_output(analysis_report_name)
+
+        self._start_task(
+            task, [self.generate_summary_button],
+            show_complete_popup=False, on_done=_done)
         return
         # --- Original code below (kept as reference, unreachable) ---
         startt = time.time()
@@ -1279,21 +1660,33 @@ class Application(QMainWindow):  # QWidget):
             _output_stem(self.file_path) + "_correlation_report_" + nowTime + ".xlsx")
         self.status_text.setText(
             str(os.path.basename(correlation_report_name) + " is generating..."))
-
+        self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
         data = self._to_stdf_data()
-        try:
-            stdf_analysis.generate_correlation_report(
-                data, correlation_report_name, lambda pct: self.progress_bar.setValue(pct))
+
+        def _work(progress_cb):
+            try:
+                stdf_analysis.generate_correlation_report(
+                    data, correlation_report_name, progress_cb)
+            except xlsxwriter.exceptions.FileCreateError:
+                raise RuntimeError(
+                    "Please close " + os.path.basename(correlation_report_name))
+            except (IndexError, ValueError):
+                raise RuntimeError(
+                    "Can not find 2 or more set data in csv file, please check your input!")
+
+        task = FuncThread(_work)
+        task.notify_progress_bar.connect(self.on_progress)
+
+        def _done(_message):
             self.status_text.setText(
                 str(os.path.basename(correlation_report_name) + " written successfully!"))
-        except xlsxwriter.exceptions.FileCreateError:
-            self.status_text.setText(
-                str("Please close " + os.path.basename(correlation_report_name)))
-            self.progress_bar.setValue(0)
-        except (IndexError, ValueError):
-            self.status_text.setText(
-                str("Can not find 2 or more set data in csv file, please check your input!"))
-            self.progress_bar.setValue(0)
+            self._remember_output(correlation_report_name)
+
+        self._start_task(
+            task, [self.generate_correlation_button],
+            show_complete_popup=False, on_done=_done)
         return
         # --- Original code below (kept as reference, unreachable) ---
         correlation_table, file_list = self.make_correlation_table()
@@ -1502,25 +1895,38 @@ class Application(QMainWindow):  # QWidget):
             _output_stem(self.file_path) + "_s2s_correlation_table" + nowTime + ".xlsx")
         self.status_text.setText(
             str(os.path.basename(s2s_correlation_report_name) + " is generating..."))
+        self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
         data = self._to_stdf_data()
-        try:
-            self.s2s_correlation_report_df = stdf_analysis.generate_s2s_correlation_report(
-                data, s2s_correlation_report_name, lambda pct: self.progress_bar.setValue(pct))
+
+        def _work(progress_cb):
+            try:
+                return stdf_analysis.generate_s2s_correlation_report(
+                    data, s2s_correlation_report_name, progress_cb)
+            except xlsxwriter.exceptions.FileCreateError:
+                raise RuntimeError(
+                    "Please close " + os.path.basename(s2s_correlation_report_name))
+
+        task = FuncThread(_work)
+        task.notify_progress_bar.connect(self.on_progress)
+
+        def _done(_message):
+            self.s2s_correlation_report_df = (
+                task.result if task.result is not None else pd.DataFrame())
             if not self.s2s_correlation_report_df.empty:
                 self.status_text.setText(
                     str(os.path.basename(s2s_correlation_report_name) + " written successfully!"))
                 self.select_s2s_test_menu.setEnabled(True)
                 self.generate_heatmap_button.setEnabled(True)
+                self._remember_output(s2s_correlation_report_name)
             else:
                 self.status_text.setText('Only 1 Site Data Found in .csv file !!!')
                 self.progress_bar.setValue(0)
-        except ValueError as e:
-            self.status_text.setText(str(e))
-            self.progress_bar.setValue(0)
-        except xlsxwriter.exceptions.FileCreateError:
-            self.status_text.setText(
-                str("Please close " + os.path.basename(s2s_correlation_report_name)))
-            self.progress_bar.setValue(0)
+
+        self._start_task(
+            task, [self.generate_correlation_button_s2s],
+            show_complete_popup=False, on_done=_done)
         return
         # --- Original code below (kept as reference, unreachable) ---
         self.s2s_correlation_report_df = self.make_s2s_correlation_table()
@@ -1704,6 +2110,7 @@ class Application(QMainWindow):  # QWidget):
                 self.status_text.setText(
                     str(os.path.basename(sub_csv_name) + " written successfully!"))
                 self.progress_bar.setValue(100)
+                self._remember_output(sub_csv_name)
             except PermissionError:
                 self.status_text.setText(
                     str("Please close " + os.path.basename(sub_csv_name)))
@@ -1762,6 +2169,7 @@ class Application(QMainWindow):  # QWidget):
 
     def make_csv_transpose(self):
         self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(100)
         self.progress_bar.setValue(0)
 
         self.status_text.setText('Transposing CSV file, please wait...')
@@ -1775,13 +2183,16 @@ class Application(QMainWindow):  # QWidget):
             return
 
         self.status_text.update()
-        self.transpose_csv_btn.setEnabled(False)
-        try:
-            stdf_analysis.transpose_csv(path)
+        task = FuncThread(lambda progress_cb: stdf_analysis.transpose_csv(path))
+        task.notify_progress_bar.connect(self.on_progress)
+
+        def _done(_message):
             self.status_text.setText('Transposing CSV file, done.')
-            self.progress_bar.setValue(100)
-        finally:
-            self.transpose_csv_btn.setEnabled(True)
+            self._remember_output(path + '_transposed.csv')
+
+        self._start_task(
+            task, [self.transpose_csv_btn],
+            show_complete_popup=False, on_done=_done)
 
     # Get the summary results for all sites/each site in each test
     def get_summary_table(self, all_test_data, test_info_list, num_of_sites, test_list, merge_sites, output_them_both, print_data):
