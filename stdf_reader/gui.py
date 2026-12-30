@@ -33,6 +33,16 @@ from stdf_reader import __version__ as Version
 pathname = os.path.dirname(__file__)
 
 
+def _output_stem(file_path):
+    """Return the output base path for reports generated from ``file_path``."""
+    if not file_path:
+        return ''
+    suffix = '_csv_log.csv'
+    if file_path.lower().endswith(suffix):
+        return file_path[:-len(suffix)]
+    return os.path.splitext(file_path)[0]
+
+
 ###################################################
 
 ########################
@@ -61,6 +71,8 @@ class Application(QMainWindow):  # QWidget):
         self.sdr_parse = []
         self.list_of_duplicate_test_numbers = []
         self.s2s_correlation_report_df = pd.DataFrame()
+        self.file_paths = []
+        self._active_threads = []
 
         # exitAct = QAction(QIcon('exit.png'), '&Exit', self)
         # exitAct.setShortcut('Ctrl+Q')
@@ -365,7 +377,6 @@ class Application(QMainWindow):  # QWidget):
 
         # Layout
         layout = QGridLayout()
-        self.setLayout(layout)
 
         # Adds the widgets together in the grid
         # self.window_title.setAlignment(Qt.AlignCenter)
@@ -445,7 +456,7 @@ class Application(QMainWindow):  # QWidget):
 
     def aboutecho(self):
         QMessageBox.information(
-            self, 'About', 'Author：Chao Zhou \n verion ' + Version + ' \n 感谢您的使用！ \n zhouchao486@gmail.com ',
+            self, 'About', 'Author：Chao Zhou \n version ' + Version + ' \n 感谢您的使用！ \n zhouchao486@gmail.com ',
             QMessageBox.StandardButton.Ok)
 
     # Centers the window
@@ -491,12 +502,13 @@ class Application(QMainWindow):  # QWidget):
             self.status_text.update()
             FileReaders.process_file(filepath[0])
             self.status_text.setText(
-                str(filepath[0].split('/')[-1] + '_parsed.txt created!'))
+                str(os.path.basename(filepath[0]) + '_parsed.txt created!'))
 
     # Opens and reads a file to parse the data to an csv
     def open_parsing_dialog_csv(self):
         # I can not figure out the process when parsing STDF, so...
         self.progress_bar.setMinimum(0)
+        self.progress_bar.setValue(0)
 
         # Move QFileDialog out of QThread, in case of error under win 7
         self.status_text.setText('Parsing to .csv file, please wait...')
@@ -506,80 +518,127 @@ class Application(QMainWindow):  # QWidget):
         filepath = QFileDialog.getOpenFileNames(
             caption='Open STDF or GZ File', filter=filterboi, options=QFileDialog.Option.DontUseNativeDialog)
 
+        paths = filepath[0]
+        if not paths:
+            self.status_text.setText('Please select a file')
+            return
+
         self.status_text.update()
-        self.stdf_upload_button.setEnabled(False)
-        # self.progress_bar.setMaximum(0)
-        # # process specified site list
-        # site_list = []
-        # text = self.selected_site_line_edit.text()
-        # if self.cherry_pick_toggled and text != "Input selected site list here":
-        #     site_list = text.replace('-',' ').replace(';',' ').replace(',',' ').split()
-        self.threaded_csv_parser = CsvParseThread(filepath, self.ignore_TNUM_toggled, self.output_one_file_toggled, self.ignore_chnum_toggled)
+        self.threaded_csv_parser = CsvParseThread(
+            paths, self.ignore_TNUM_toggled, self.output_one_file_toggled,
+            self.ignore_chnum_toggled)
         self.threaded_csv_parser.notify_progress_bar.connect(self.on_progress)
         self.threaded_csv_parser.notify_status_text.connect(self.on_update_text)
-        self.threaded_csv_parser.finished.connect(self.set_progress_bar_max)
-        self.threaded_csv_parser.start()
-        self.stdf_upload_button.setEnabled(True)
-        # self.main_window()
+        self._start_task(self.threaded_csv_parser, [self.stdf_upload_button])
 
     # Opens and reads a file to parse the data to an xlsx
     def open_parsing_dialog_xlsx(self):
-
         self.progress_bar.setMinimum(0)
+        self.progress_bar.setValue(0)
 
         self.status_text.setText('Parsing to .xlsx file, please wait...')
         filterboi = 'STDF (*.stdf *.std)'
         filepath = QFileDialog.getOpenFileName(
             caption='Open STDF File', filter=filterboi)
 
+        path = filepath[0]
+        if not path:
+            self.status_text.setText('Please select a file')
+            return
+
         self.status_text.update()
-        self.stdf_upload_button_xlsx.setEnabled(False)
         self.progress_bar.setMaximum(0)
-        self.threaded_xlsx_parser = XlsxParseThread(filepath[0])
+        self.threaded_xlsx_parser = XlsxParseThread(path)
         self.threaded_xlsx_parser.notify_status_text.connect(self.on_update_text)
-        self.threaded_xlsx_parser.finished.connect(self.set_progress_bar_max)
-        self.threaded_xlsx_parser.start()
-        self.stdf_upload_button_xlsx.setEnabled(True)
+        self._start_task(self.threaded_xlsx_parser, [self.stdf_upload_button_xlsx])
 
     def open_parsing_single_rec(self):
-
         self.progress_bar.setMinimum(0)
+        self.progress_bar.setValue(0)
 
         self.status_text.setText('Parsing to .csv file, please wait...')
         filterboi = 'STDF (*.stdf *.std)'
         filepath = QFileDialog.getOpenFileName(
             caption='Open STDF File', filter=filterboi)
         rec_name = self.rec_name
+
+        path = filepath[0]
+        if not path:
+            self.status_text.setText('Please select a file')
+            return
+
         self.status_text.update()
-        self.stdf_upload_button_single_rec.setEnabled(False)
         self.progress_bar.setMaximum(0)
-        self.threaded_single_rec_parser = SingleRecParseThread(filepath[0], rec_name)
+        self.threaded_single_rec_parser = SingleRecParseThread(path, rec_name)
         self.threaded_single_rec_parser.notify_status_text.connect(self.on_update_text)
-        self.threaded_single_rec_parser.finished.connect(self.set_progress_bar_max)
-        self.threaded_single_rec_parser.start()
-        self.stdf_upload_button_single_rec.setEnabled(True)
-        # self.main_window()
+        self._start_task(self.threaded_single_rec_parser, [self.stdf_upload_button_single_rec])
 
     # Convert STDF V4 2007.1 to Mentor like log
     def open_parsing_diagnosis_ascii(self):
         self.progress_bar.setMinimum(0)
+        self.progress_bar.setValue(0)
         self.status_text.setText('Parsing Diagnosis file to .csv, please wait...')
         filterboi = 'STDF (*.stdf *.std);;GZ (*.stdf.gz *.std.gz)'
         filepath = QFileDialog.getOpenFileName(
             caption='Open STDF or GZ File', filter=filterboi)
+
+        path = filepath[0]
+        if not path:
+            self.status_text.setText('Please select a file')
+            return
+
         self.status_text.update()
-        self.convert_SDTFV42007_to_ASCII.setEnabled(False)
         self.progress_bar.setMaximum(0)
-        self.threaded_diagnosis_parser = DiagParseThread(filepath[0])
+        self.threaded_diagnosis_parser = DiagParseThread(path)
         self.threaded_diagnosis_parser.notify_status_text.connect(self.on_update_text)
-        self.threaded_diagnosis_parser.finished.connect(self.set_progress_bar_max)
-        self.threaded_diagnosis_parser.start()
-        self.convert_SDTFV42007_to_ASCII.setEnabled(True)
-        # self.main_window()
+        self._start_task(self.threaded_diagnosis_parser, [self.convert_SDTFV42007_to_ASCII])
+
+    def _start_task(self, thread, disable_widgets, show_complete_popup=True):
+        """Start a worker thread with uniform progress, error, and cleanup handling."""
+        if disable_widgets is None:
+            disable_widgets = []
+        elif not isinstance(disable_widgets, (list, tuple, set)):
+            disable_widgets = [disable_widgets]
+        for widget in disable_widgets:
+            widget.setEnabled(False)
+        self._active_threads.append(thread)
+
+        def _on_done(message):
+            self.progress_bar.setMaximum(100)
+            self.progress_bar.setValue(100)
+            if message:
+                self.status_text.setText(message)
+            if show_complete_popup:
+                QMessageBox.information(
+                    self, 'Go ahead, bro', 'Parse Complete !',
+                    QMessageBox.StandardButton.Ok)
+
+        def _on_error(message):
+            self.progress_bar.setMaximum(100)
+            self.progress_bar.setValue(0)
+            self.status_text.setText('Failed: ' + str(message))
+            QMessageBox.critical(self, 'Error', str(message))
+
+        def _on_finished():
+            for widget in disable_widgets:
+                widget.setEnabled(True)
+            if thread in self._active_threads:
+                self._active_threads.remove(thread)
+            thread.deleteLater()
+
+        thread.notify_done.connect(_on_done)
+        thread.notify_error.connect(_on_error)
+        thread.finished.connect(_on_finished)
+        thread.start()
 
     def set_progress_bar_max(self):
         self.progress_bar.setMaximum(100)
         QMessageBox.information(self, 'Go ahead, bro', 'Parse Complete !', QMessageBox.StandardButton.Ok)
+
+    def closeEvent(self, event):
+        for thread in list(getattr(self, '_active_threads', [])):
+            thread.requestInterruption()
+        super().closeEvent(event)
 
     # Checks if the toggle by limits mark is checked or not
     def toggler(self, state):
@@ -646,18 +705,25 @@ class Application(QMainWindow):  # QWidget):
         if self.cherry_pick_toggled:
             text = self.selected_site_line_edit.text()
             if text != "Input selected site list here":
-                site_list = text.replace('-', ' ').replace(';', ' ').replace(',', ' ').split()
-                if len(self.file_paths) != len(site_list):
+                raw_sites = text.replace('-', ' ').replace(';', ' ').replace(',', ' ').split()
+                if len(self.file_paths) != len(raw_sites):
                     QMessageBox.information(
                         self, 'Error', "File count mismatch with input site list!",
                         QMessageBox.StandardButton.Ok)
-                    return
-                cherry_pick_sites = [int(s) for s in site_list]
+                    return False
+                try:
+                    cherry_pick_sites = [int(s) for s in raw_sites]
+                except ValueError:
+                    QMessageBox.information(
+                        self, 'Warning', "Invalid site number in site list: " + text,
+                        QMessageBox.StandardButton.Ok)
+                    return False
         try:
             data = stdf_analysis.load_csv_data(self.file_paths, cherry_pick_sites)
-        except ValueError as e:
+        except Exception as e:
+            logging.exception("Failed to load CSV data")
             QMessageBox.information(self, 'Warning', str(e), QMessageBox.StandardButton.Ok)
-            return
+            return False
         self.df_csv = data.df_csv
         self.test_info_list = data.test_info_list
         self.list_of_test_numbers_string = data.list_of_test_numbers_string
@@ -666,7 +732,12 @@ class Application(QMainWindow):  # QWidget):
         self.tname_list = data.tname_list
         self.sdr_parse = data.sdr_parse
         self.number_of_sites = data.number_of_sites
-        return
+        if self.df_csv is None or self.df_csv.empty:
+            QMessageBox.information(
+                self, 'Warning', "No data found in the loaded CSV file!",
+                QMessageBox.StandardButton.Ok)
+            return False
+        return True
         # --- Original code below (kept as reference, unreachable) ---
         self.df_csv = pd.DataFrame()
         csv_data = pd.DataFrame()
@@ -776,18 +847,38 @@ class Application(QMainWindow):  # QWidget):
             self.list_of_test_numbers = []
             self.list_of_duplicate_test_numbers = []
             startt = time.time()
+            loaded = True
 
             if self.file_path.endswith(".txt"):
                 pass
             elif self.file_path.endswith(".std"):
                 pass
             elif self.file_path.endswith(".csv"):
-                self.process_csv_file()
+                loaded = self.process_csv_file()
 
             endt = time.time()
             print('读取时间：', endt - startt)
             logging.info('Debug message: ' + '读取时间：' + str(endt - startt))
             # sdr_parse = self.sdr_data[0].split("|")
+
+            if not loaded:
+                self.file_selected = False
+                self.txt_upload_button.setEnabled(True)
+                self.progress_bar.setMaximum(100)
+                self.progress_bar.setValue(0)
+                self.generate_pdf_button.setEnabled(False)
+                self.select_test_menu.setEnabled(False)
+                self.generate_summary_button.setEnabled(False)
+                self.limit_toggle.setEnabled(False)
+                self.group_toggle.setEnabled(False)
+                self.plot_tests_button.setEnabled(False)
+                self.generate_correlation_button.setEnabled(False)
+                self.generate_correlation_button_s2s.setEnabled(False)
+                self.select_s2s_test_menu.setEnabled(False)
+                self.generate_heatmap_button.setEnabled(False)
+                self.select_test_for_subcsv_menu.setEnabled(False)
+                self.extract_subcsv.setEnabled(False)
+                return
 
             self.progress_bar.setValue(35)
 
@@ -847,7 +938,8 @@ class Application(QMainWindow):  # QWidget):
     # Create a xlsx report including Data Statistics, Duplicate Test Number and Wafer Map
     def generate_analysis_report(self):
         nowTime = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-        analysis_report_name = str(self.file_path[:-11] + "_analysis_report_" + nowTime + ".xlsx")
+        analysis_report_name = str(
+            _output_stem(self.file_path) + "_analysis_report_" + nowTime + ".xlsx")
         self.status_text.setText(
             str(analysis_report_name + " is generating..."))
 
@@ -856,10 +948,10 @@ class Application(QMainWindow):  # QWidget):
             stdf_analysis.generate_analysis_report(
                 data, analysis_report_name, lambda pct: self.progress_bar.setValue(pct))
             self.status_text.setText(
-                str(analysis_report_name.split('/')[-1] + " written successfully!"))
+                str(os.path.basename(analysis_report_name) + " written successfully!"))
         except xlsxwriter.exceptions.FileCreateError:
             self.status_text.setText(
-                str("Please close " + analysis_report_name.split('/')[-1]))
+                str("Please close " + os.path.basename(analysis_report_name)))
             self.progress_bar.setValue(0)
         return
         # --- Original code below (kept as reference, unreachable) ---
@@ -1066,10 +1158,10 @@ class Application(QMainWindow):  # QWidget):
                 print('XLSX 生成时间: ', endt - startt)
                 logging.info('Debug message: ' + 'XLSX 生成时间: ' + str(endt - startt))
                 self.status_text.setText(
-                    str(analysis_report_name.split('/')[-1] + " written successfully!"))
+                    str(os.path.basename(analysis_report_name) + " written successfully!"))
         except xlsxwriter.exceptions.FileCreateError:  # PermissionError:
             self.status_text.setText(
-                str("Please close " + analysis_report_name.split('/')[-1]))
+                str("Please close " + os.path.basename(analysis_report_name)))
             self.progress_bar.setValue(0)
 
     # Handler for the summary button to generate a csv table results file for all data
@@ -1183,19 +1275,20 @@ class Application(QMainWindow):  # QWidget):
 
     def generate_correlation_report(self):
         nowTime = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-        correlation_report_name = str(self.file_path[:-11] + "_correlation_report_" + nowTime + ".xlsx")
+        correlation_report_name = str(
+            _output_stem(self.file_path) + "_correlation_report_" + nowTime + ".xlsx")
         self.status_text.setText(
-            str(correlation_report_name.split('/')[-1] + " is generating..."))
+            str(os.path.basename(correlation_report_name) + " is generating..."))
 
         data = self._to_stdf_data()
         try:
             stdf_analysis.generate_correlation_report(
                 data, correlation_report_name, lambda pct: self.progress_bar.setValue(pct))
             self.status_text.setText(
-                str(correlation_report_name.split('/')[-1] + " written successfully!"))
+                str(os.path.basename(correlation_report_name) + " written successfully!"))
         except xlsxwriter.exceptions.FileCreateError:
             self.status_text.setText(
-                str("Please close " + correlation_report_name.split('/')[-1]))
+                str("Please close " + os.path.basename(correlation_report_name)))
             self.progress_bar.setValue(0)
         except (IndexError, ValueError):
             self.status_text.setText(
@@ -1279,10 +1372,10 @@ class Application(QMainWindow):  # QWidget):
 
             self.progress_bar.setValue(100)
             self.status_text.setText(
-                str(correlation_report_name.split('/')[-1] + " written successfully!"))
+                str(os.path.basename(correlation_report_name) + " written successfully!"))
         except xlsxwriter.exceptions.FileCreateError:  # PermissionError:
             self.status_text.setText(
-                str("Please close " + correlation_report_name.split('/')[-1]))
+                str("Please close " + os.path.basename(correlation_report_name)))
             self.progress_bar.setValue(0)
         except IndexError:
             self.status_text.setText(
@@ -1405,17 +1498,17 @@ class Application(QMainWindow):  # QWidget):
 
     def generate_s2s_correlation_report(self):
         nowTime = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
-        s2s_correlation_report_name = str(self.file_path + "_s2s_correlation_table" + nowTime + ".xlsx")
+        s2s_correlation_report_name = str(
+            _output_stem(self.file_path) + "_s2s_correlation_table" + nowTime + ".xlsx")
         self.status_text.setText(
-            str(s2s_correlation_report_name.split('/')[-1] + " is generating..."))
-        self.process_csv_file()
+            str(os.path.basename(s2s_correlation_report_name) + " is generating..."))
         data = self._to_stdf_data()
         try:
             self.s2s_correlation_report_df = stdf_analysis.generate_s2s_correlation_report(
                 data, s2s_correlation_report_name, lambda pct: self.progress_bar.setValue(pct))
             if not self.s2s_correlation_report_df.empty:
                 self.status_text.setText(
-                    str(s2s_correlation_report_name.split('/')[-1] + " written successfully!"))
+                    str(os.path.basename(s2s_correlation_report_name) + " written successfully!"))
                 self.select_s2s_test_menu.setEnabled(True)
                 self.generate_heatmap_button.setEnabled(True)
             else:
@@ -1426,7 +1519,7 @@ class Application(QMainWindow):  # QWidget):
             self.progress_bar.setValue(0)
         except xlsxwriter.exceptions.FileCreateError:
             self.status_text.setText(
-                str("Please close " + s2s_correlation_report_name.split('/')[-1]))
+                str("Please close " + os.path.basename(s2s_correlation_report_name)))
             self.progress_bar.setValue(0)
         return
         # --- Original code below (kept as reference, unreachable) ---
@@ -1462,12 +1555,12 @@ class Application(QMainWindow):  # QWidget):
                     worksheet.autofilter(0, 0, row_table, column_table)
                     self.progress_bar.setValue(100)
                 self.status_text.setText(
-                    str(s2s_correlation_report_name.split('/')[-1] + " written successfully!"))
+                    str(os.path.basename(s2s_correlation_report_name) + " written successfully!"))
                 self.select_s2s_test_menu.setEnabled(True)
                 self.generate_heatmap_button.setEnabled(True)
         except xlsxwriter.exceptions.FileCreateError:  # PermissionError:
             self.status_text.setText(
-                str("Please close " + s2s_correlation_report_name.split('/')[-1]))
+                str("Please close " + os.path.basename(s2s_correlation_report_name)))
             self.progress_bar.setValue(0)
         pass
 
@@ -1530,11 +1623,18 @@ class Application(QMainWindow):  # QWidget):
         return correlation_df
 
     def make_s2s_correlation_heatmap(self, correlation_df):
+        self.selected_s2s_tests = self.select_s2s_test_menu.Selectlist()
+        if len(self.selected_s2s_tests) < 2:
+            self.status_text.setText(
+                'Please select at least 2 tests for Site2Site correlation!')
+            self.select_s2s_test_menu.setEnabled(True)
+            self.generate_heatmap_button.setEnabled(True)
+            return
+
         matplotlib.use('QtAgg')
         self.select_s2s_test_menu.setEnabled(False)
         self.generate_heatmap_button.setEnabled(False)
-        self.selected_s2s_tests = self.select_s2s_test_menu.Selectlist()
-        s2s_test_list = [x.split(' - ')[1] for x in self.selected_s2s_tests]
+        s2s_test_list = [x.split(' - ', 1)[1] for x in self.selected_s2s_tests]
         df = correlation_df.iloc[:, 2:-2]
         df = df.loc[s2s_test_list]
         corr_data = df.corr()
@@ -1595,18 +1695,18 @@ class Application(QMainWindow):  # QWidget):
         self.generate_heatmap_button.setEnabled(True)
 
     def make_subcsv_for_chosen_tests(self):
-        sub_csv_name = str(self.file_path[:-11] + "_extract_tests.csv")
+        sub_csv_name = str(_output_stem(self.file_path) + "_extract_tests.csv")
         self.selected_subcsv_tests = self.select_test_for_subcsv_menu.Selectlist()
         if len(self.selected_subcsv_tests) >= 1:
             data = self._to_stdf_data()
             try:
                 stdf_analysis.extract_sub_csv(data, self.selected_subcsv_tests, sub_csv_name)
                 self.status_text.setText(
-                    str(sub_csv_name.split('/')[-1] + " written successfully!"))
+                    str(os.path.basename(sub_csv_name) + " written successfully!"))
                 self.progress_bar.setValue(100)
             except PermissionError:
                 self.status_text.setText(
-                    str("Please close " + sub_csv_name.split('/')[-1]))
+                    str("Please close " + os.path.basename(sub_csv_name)))
                 self.progress_bar.setValue(0)
         else:
             self.status_text.setText('Please select one or more tests and try again!')
@@ -1650,11 +1750,11 @@ class Application(QMainWindow):  # QWidget):
             try:
                 tmp_df.to_csv(sub_csv_name, index=False)
                 self.status_text.setText(
-                    str(sub_csv_name.split('/')[-1] + " written successfully!"))
+                    str(os.path.basename(sub_csv_name) + " written successfully!"))
                 self.progress_bar.setValue(100)
             except PermissionError:
                 self.status_text.setText(
-                    str("Please close " + sub_csv_name.split('/')[-1]))
+                    str("Please close " + os.path.basename(sub_csv_name)))
                 self.progress_bar.setValue(0)
         else:
             self.status_text.setText('Please select one or more tests and try again!')
@@ -1662,23 +1762,26 @@ class Application(QMainWindow):  # QWidget):
 
     def make_csv_transpose(self):
         self.progress_bar.setMinimum(0)
+        self.progress_bar.setValue(0)
 
         self.status_text.setText('Transposing CSV file, please wait...')
         filterboi = 'CSV (*.csv)'
         filepath = QFileDialog.getOpenFileName(
             caption='Open CSV File', filter=filterboi)
 
+        path = filepath[0]
+        if not path:
+            self.status_text.setText('Please select a file')
+            return
+
         self.status_text.update()
         self.transpose_csv_btn.setEnabled(False)
-        # self.progress_bar.setMaximum(0)
-        if len(filepath) >= 1:
-            stdf_analysis.transpose_csv(filepath[0])
+        try:
+            stdf_analysis.transpose_csv(path)
             self.status_text.setText('Transposing CSV file, done.')
             self.progress_bar.setValue(100)
-        else:
-            self.status_text.setText('Please select one csv file and try again!')
-            self.progress_bar.setValue(0)
-        self.transpose_csv_btn.setEnabled(True)
+        finally:
+            self.transpose_csv_btn.setEnabled(True)
 
     # Get the summary results for all sites/each site in each test
     def get_summary_table(self, all_test_data, test_info_list, num_of_sites, test_list, merge_sites, output_them_both, print_data):
@@ -1776,11 +1879,14 @@ class Application(QMainWindow):  # QWidget):
     def plot_list_of_tests(self):
         matplotlib.use('Agg')
         if self.file_selected:
-
-            self.generate_pdf_button.setEnabled(False)
-            self.select_test_menu.setEnabled(False)
-            self.limit_toggle.setEnabled(False)
             self.selected_tests = self.select_test_menu.Selectlist()
+            if not self.selected_tests:
+                self.status_text.setText('Please select at least one test!')
+                QMessageBox.information(
+                    self, 'Warning', 'Please select at least one test!',
+                    QMessageBox.StandardButton.Ok)
+                return
+
             self.threaded_task = PdfWriterThread(file_path=self.file_path, all_data=self.df_csv,
                                                  ptr_data=self.test_info_list,
                                                  number_of_sites=self.number_of_sites,
@@ -1790,49 +1896,61 @@ class Application(QMainWindow):  # QWidget):
 
             self.threaded_task.notify_progress_bar.connect(self.on_progress)
             self.threaded_task.notify_status_text.connect(self.on_update_text)
-            self.threaded_task.finished.connect(self.restore_menu)
-            self.threaded_task.start()
-
-            # self.generate_pdf_button.setEnabled(False)
-            # self.select_test_menu.setEnabled(False)
-            # self.limit_toggle.setEnabled(False)
-            self.main_window()
+            self._start_task(
+                self.threaded_task,
+                [self.generate_pdf_button, self.select_test_menu, self.limit_toggle],
+                show_complete_popup=False)
         else:
-
             self.status_text.setText('Please select a file')
 
     def plot_list_of_tests_on_one_figure(self):
-        matplotlib.use('QtAgg')
-        # self.number_of_sites
-        # self.sdr_parse
         self.selected_tests = self.select_test_menu.Selectlist()
-        # self.test_info_list
+        if not self.selected_tests:
+            self.status_text.setText('Please select at least one test!')
+            return
 
+        matplotlib.use('QtAgg')
         site_test_data_dic = {}
-        for i in self.sdr_parse:
-            site_test_data_dic[str(i)] = self.df_csv[self.df_csv.SITE_NUM == i]
+        for site in self.sdr_parse:
+            site_test_data_dic[str(site)] = self.df_csv[self.df_csv.SITE_NUM == site]
+
+        selected_test_tuples = []
+        selected_units = []
+        for test_name in self.selected_tests:
+            test_tuple = test_name.split(' - ', 1)
+            selected_test_tuples.append(test_tuple)
+            selected_units.append(
+                Backend.get_units(self.test_info_list, test_tuple, self.number_of_sites))
+        non_empty_units = {unit for unit in selected_units if unit}
+        mixed_units = len(non_empty_units) > 1
+        if mixed_units:
+            ylabel = 'Mixed Units'
+        elif len(non_empty_units) == 1:
+            ylabel = next(iter(non_empty_units))
+        else:
+            ylabel = ''
+
         fig = plt.figure(1)
-        for i in range(len(self.selected_tests)):
+        for test_index, selected_test in enumerate(self.selected_tests):
+            test_tuple = selected_test_tuples[test_index]
+            test_unit = selected_units[test_index]
+            test_label = test_tuple[1] if len(test_tuple) > 1 else selected_test
+            unit_suffix = ' [' + test_unit + ']' if mixed_units and test_unit else ''
             site_test_data_list = []
             label_list = []
-            for j in self.sdr_parse:
-                site_test_data = site_test_data_dic[str(j)][self.selected_tests[i]].to_numpy('float64')
+            for site in self.sdr_parse:
+                site_test_data = site_test_data_dic[str(site)][selected_test].to_numpy('float64')
                 tmp_site_test_data_list = site_test_data[~np.isnan(site_test_data)].tolist()
-                ## Ignore fail value
-                # site_test_data = pd.to_numeric(site_test_data_dic[str(j)].iloc[:, i - 1 + 12],
-                #                                errors='coerce').dropna().values.tolist()
                 site_test_data_list.append(tmp_site_test_data_list)
-                label_list.append(str(j)+ ' - ' + self.selected_tests[i].split(' - ')[-1])
+                label_list.append(str(site) + ' - ' + test_label + unit_suffix)
             all_data_array = site_test_data_list
 
-            units = Backend.get_units(self.test_info_list, self.selected_tests[i].split(' - '), self.number_of_sites)
-
             # Plots each site one at a time
-            for i in range(0, len(all_data_array)):
-                Backend.plot_single_site_trend(all_data_array[i], False, label_list, i)
+            for site_index in range(0, len(all_data_array)):
+                Backend.plot_single_site_trend(all_data_array[site_index], False, label_list, site_index)
         plt.legend(loc=3, bbox_to_anchor=(0, 1.05))
         plt.xlabel("Trials")
-        plt.ylabel(units)
+        plt.ylabel(ylabel)
         plt.title("Trendline")
         plt.grid(color='0.9', linestyle='--', linewidth=1)
         plt.tight_layout()
@@ -1995,7 +2113,16 @@ class MyExceptHook(ABC):
             return
 
         logging.error("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
-        sys.exit(0)
+        if QApplication.instance() is not None:
+            log_path = os.path.join(pathname, 'app.log')
+            message = (
+                "An unexpected error occurred:\n\n"
+                + str(exc_value)
+                + "\n\nDetails have been written to:\n"
+                + log_path
+            )
+            QTimer.singleShot(0, lambda: QMessageBox.critical(
+                None, 'Unexpected Error', message, QMessageBox.StandardButton.Ok))
 
 
 # Execute me
