@@ -1,1 +1,1 @@
-pyinstaller --icon=img\icon.ico --add-data "img/icon.ico;img" -w --name=STDF_Reader_GUI STDF_Reader_GUI.py
+pyinstaller --icon=img\icon.ico --add-data "img/icon.ico;img" --add-data "LICENSE;." --add-data "LICENSES;LICENSES" --add-data "THIRD_PARTY_NOTICES.md;." --hidden-import PySide6.support.deprecated -w --name=STDF_Reader_GUI STDF_Reader_GUI.py

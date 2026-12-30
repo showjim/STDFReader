@@ -31,14 +31,14 @@ dependencies = [
     "pandas>=2.0",
     "xlsxwriter>=3.0",
     "matplotlib>=3.7",
-    "PyPDF>=3.0",
+    "pypdf>=3.0",
     "chardet>=5.0",
 ]
 
 [project.optional-dependencies]
 gui = [
-    "PyQt5>=5.15,!=5.15.12",
-    "qtawesome>=1.2",
+    "PySide6-Essentials>=6.10.3,<7",
+    "qtawesome>=1.4.2",
 ]
 dev = [
     "pyinstaller>=5.0",
