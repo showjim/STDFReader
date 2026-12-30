@@ -21,6 +21,8 @@ import os
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from mpl_toolkits.mplot3d import Axes3D
 
 # from numba import jit
@@ -246,6 +248,60 @@ class TitleBar(QWidget):
         event.accept()
 
 
+class PlotDialog(QDialog):
+    """Non-modal Qt dialog that embeds one or more matplotlib figures."""
+
+    def __init__(self, plots, parent=None):
+        super().__init__(parent)
+        if (isinstance(plots, tuple) and len(plots) == 2
+                and isinstance(plots[0], str)
+                and isinstance(plots[1], Figure)):
+            plots = [plots]
+        self.plots = list(plots)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setModal(False)
+        self.setWindowTitle(
+            self.plots[0][0] if len(self.plots) == 1 else 'STDF Reader Plots')
+        self.resize(900, 650)
+        self.setStyleSheet(APP_QSS)
+
+        self.canvases = []
+        self.toolbars = []
+        self.tabs = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        if len(self.plots) > 1:
+            self.tabs = QTabWidget(self)
+            layout.addWidget(self.tabs, 1)
+            for title, figure in self.plots:
+                self.tabs.addTab(self._build_canvas_page(figure), title)
+        else:
+            layout.addWidget(self._build_canvas_page(self.plots[0][1]), 1)
+
+        button_row = QHBoxLayout()
+        button_row.addStretch(1)
+        close_button = QPushButton('Close', self)
+        close_button.clicked.connect(self.close)
+        button_row.addWidget(close_button)
+        layout.addLayout(button_row)
+
+    def _build_canvas_page(self, figure):
+        page = QWidget(self)
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+        canvas = FigureCanvasQTAgg(figure)
+        toolbar = NavigationToolbar2QT(canvas, page)
+        self.canvases.append(canvas)
+        self.toolbars.append(toolbar)
+        page_layout.addWidget(toolbar)
+        page_layout.addWidget(canvas, 1)
+        canvas.draw()
+        return page
+
+
 ###################################################
 
 ########################
@@ -275,6 +331,7 @@ class Application(QMainWindow):  # QWidget):
         self.s2s_correlation_report_df = pd.DataFrame()
         self.file_paths = []
         self._active_threads = []
+        self._plot_dialogs = []
         self.last_output_path = None
         self.setAcceptDrops(True)
 
@@ -917,7 +974,21 @@ class Application(QMainWindow):  # QWidget):
     def closeEvent(self, event):
         for thread in list(getattr(self, '_active_threads', [])):
             thread.requestInterruption()
+        for dialog in list(getattr(self, '_plot_dialogs', [])):
+            dialog.close()
         super().closeEvent(event)
+
+    def _show_plot_dialog(self, plots):
+        dialog = PlotDialog(plots, self)
+        self._plot_dialogs.append(dialog)
+
+        def _remove_dialog(_result=None, d=dialog):
+            if d in self._plot_dialogs:
+                self._plot_dialogs.remove(d)
+
+        dialog.finished.connect(_remove_dialog)
+        dialog.show()
+        return dialog
 
     # Checks if the toggle by limits mark is checked or not
     def toggler(self, state):
@@ -2037,7 +2108,6 @@ class Application(QMainWindow):  # QWidget):
             self.generate_heatmap_button.setEnabled(True)
             return
 
-        matplotlib.use('QtAgg')
         self.select_s2s_test_menu.setEnabled(False)
         self.generate_heatmap_button.setEnabled(False)
         s2s_test_list = [x.split(' - ', 1)[1] for x in self.selected_s2s_tests]
@@ -2046,37 +2116,32 @@ class Application(QMainWindow):  # QWidget):
         corr_data = df.corr()
 
         # Plot the heatmap of corr
-        fig = plt.figure()  # 分辨率
-        ax = fig.add_subplot(111)
+        fig_corr = Figure(figsize=(8, 6))
+        ax = fig_corr.add_subplot(111)
         ax.set_yticks(range(len(corr_data.columns)))
         ax.set_yticklabels(corr_data.columns)
         ax.set_xticks(range(len(corr_data.columns)))
         ax.set_xticklabels(corr_data.columns, rotation='vertical')
 
-        im = ax.imshow(corr_data,  # 相关性矩阵数据集
-                       cmap='RdYlGn')  # annot默认为False，当annot为True时，在heatmap中每个方格写入数据
-        plt.colorbar(im)
+        im = ax.imshow(corr_data, cmap='RdYlGn')
+        fig_corr.colorbar(im, ax=ax)
         # annotate heatmap
-        texts = []
         valfmt = matplotlib.ticker.StrMethodFormatter("{x:.2f}")
         for i in range(corr_data.shape[0]):
             for j in range(corr_data.shape[1]):
-                # kw.update(color=textcolors[int(im.norm(data[i, j]) > threshold)])
-                text = im.axes.text(j, i, valfmt(corr_data.iloc[i, j]), va='center', ha='center')
-                texts.append(text)
-        plt.title('Correlogram of Each Site')
+                ax.text(j, i, valfmt(corr_data.iloc[i, j]),
+                        va='center', ha='center')
+        ax.set_title('Correlogram of Each Site')
 
-        # Plot the trending of eacj site
-        fig = plt.figure()
-        ax_3d = fig.add_subplot(111, projection='3d')
+        # Plot the trending of each site
+        fig_trend = Figure(figsize=(8, 6))
+        ax_3d = fig_trend.add_subplot(111, projection='3d')
         ax_3d.set_xlabel("Test Index")
         ax_3d.set_xticks(range(len(df.index.to_list())))
-        # ax_3d.set_xticklabels(df.index.to_list())
         ax_3d.set_ylabel("Site")
         ax_3d.set_yticks(range(len(df.columns)))
         ax_3d.set_yticklabels(df.columns)
         ax_3d.set_zlabel("Data Value")
-        # ax_3d.view_init(90, 0)
         site_num = np.linspace(0, len(df.columns) - 1, len(df.columns))
         row, col = df.shape
         test_index = np.linspace(0, row - 1, row)
@@ -2084,19 +2149,20 @@ class Application(QMainWindow):  # QWidget):
         for i in range(col):
             Y = df.iloc[:, i].to_list()
             ax_3d.plot(xs=X[i], ys=Y, zs=Z[i], zdir='y', label="test")
-        # ax_3d.legend()
-        tmpList = [str(i) + ":" + v for i,v in enumerate(df.index.to_list())]
+        tmpList = [str(i) + ":" + v for i, v in enumerate(df.index.to_list())]
         textstr = '\n'.join(tmpList)
-        # these are matplotlib.patch.Patch properties
         props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-        # place a text box in upper left in axes coords
         ax_3d.text2D(0.05, 0.95, textstr, transform=ax_3d.transAxes, fontsize=10,
-                verticalalignment='top', bbox=props)
-        plt.title('Trending of Each Site')
+                     verticalalignment='top', bbox=props)
+        ax_3d.set_title('Trending of Each Site')
         # Adjust the 3D axes scale
-        ax_3d.get_proj = lambda: np.dot(Axes3D.get_proj(ax_3d), np.diag([1.2, 1, 1, 1]))
+        ax_3d.get_proj = lambda: np.dot(
+            Axes3D.get_proj(ax_3d), np.diag([1.2, 1, 1, 1]))
 
-        plt.show()
+        self._show_plot_dialog([
+            ('2D Correlogram', fig_corr),
+            ('3D Site Trending', fig_trend),
+        ])
         self.select_s2s_test_menu.setEnabled(True)
         self.generate_heatmap_button.setEnabled(True)
 
@@ -2288,7 +2354,6 @@ class Application(QMainWindow):  # QWidget):
     # should be an array of arrays of arrays with the same length as test_list, which is an array of tuples with each
     # tuple representing the test number and name of the test data in that specific trial
     def plot_list_of_tests(self):
-        matplotlib.use('Agg')
         if self.file_selected:
             self.selected_tests = self.select_test_menu.Selectlist()
             if not self.selected_tests:
@@ -2320,7 +2385,6 @@ class Application(QMainWindow):  # QWidget):
             self.status_text.setText('Please select at least one test!')
             return
 
-        matplotlib.use('QtAgg')
         site_test_data_dic = {}
         for site in self.sdr_parse:
             site_test_data_dic[str(site)] = self.df_csv[self.df_csv.SITE_NUM == site]
@@ -2341,31 +2405,42 @@ class Application(QMainWindow):  # QWidget):
         else:
             ylabel = ''
 
-        fig = plt.figure(1)
+        marker_list = ['o', '+', 'x', '*', '.', 'v', 's', 'p', 'D', 'd', '^', '1']
+        figure = Figure(figsize=(9, 5))
+        ax = figure.add_subplot(111)
+
         for test_index, selected_test in enumerate(self.selected_tests):
             test_tuple = selected_test_tuples[test_index]
             test_unit = selected_units[test_index]
             test_label = test_tuple[1] if len(test_tuple) > 1 else selected_test
             unit_suffix = ' [' + test_unit + ']' if mixed_units and test_unit else ''
-            site_test_data_list = []
-            label_list = []
-            for site in self.sdr_parse:
+            for site_index, site in enumerate(self.sdr_parse):
                 site_test_data = site_test_data_dic[str(site)][selected_test].to_numpy('float64')
-                tmp_site_test_data_list = site_test_data[~np.isnan(site_test_data)].tolist()
-                site_test_data_list.append(tmp_site_test_data_list)
-                label_list.append(str(site) + ' - ' + test_label + unit_suffix)
-            all_data_array = site_test_data_list
+                values = site_test_data[~np.isnan(site_test_data)].tolist()
+                label = str(site) + ' - ' + test_label + unit_suffix
+                ax.plot(range(len(values)), values,
+                        marker=marker_list[site_index % len(marker_list)],
+                        alpha=0.6, label=label)
 
-            # Plots each site one at a time
-            for site_index in range(0, len(all_data_array)):
-                Backend.plot_single_site_trend(all_data_array[site_index], False, label_list, site_index)
-        plt.legend(loc=3, bbox_to_anchor=(0, 1.05))
-        plt.xlabel("Trials")
-        plt.ylabel(ylabel)
-        plt.title("Trendline")
-        plt.grid(color='0.9', linestyle='--', linewidth=1)
-        plt.tight_layout()
-        plt.show()
+            if self.limits_toggled and len(self.selected_tests) == 1:
+                low = Backend.get_plot_min(
+                    self.test_info_list, test_tuple, self.number_of_sites)
+                high = Backend.get_plot_max(
+                    self.test_info_list, test_tuple, self.number_of_sites)
+                if low not in (float('-inf'), float('inf')):
+                    ax.axhline(low, color=ICON_PLOT, linestyle='--',
+                               linewidth=1, label='Low Limit')
+                if high not in (float('-inf'), float('inf')):
+                    ax.axhline(high, color=ICON_PLOT, linestyle='--',
+                               linewidth=1, label='High Limit')
+
+        ax.set_xlabel("Trials")
+        ax.set_ylabel(ylabel)
+        ax.set_title("Trendline")
+        ax.grid(color='0.9', linestyle='--', linewidth=1)
+        ax.legend(loc='lower left', bbox_to_anchor=(0, 1.02))
+        figure.tight_layout()
+        self._show_plot_dialog([('Trendline', figure)])
 
     def restore_menu(self):
         self.generate_pdf_button.setEnabled(True)
@@ -2381,139 +2456,278 @@ class Application(QMainWindow):  # QWidget):
     def get_rec_name(self, txt):
         self.rec_name = txt
 
+class _ComboFilterProxyModel(QSortFilterProxyModel):
+    """Case-insensitive substring/regex filter for the ComboCheckBox popup."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._filter_text = ''
+        self._filter_regex = None
+
+    def setFilterText(self, text):
+        self._filter_text = (text or '').strip()
+        self._filter_regex = None
+        if self._filter_text:
+            try:
+                self._filter_regex = re.compile(
+                    self._filter_text, re.IGNORECASE)
+            except re.error:
+                self._filter_regex = None
+        self.invalidateFilter()
+
+    def filterAcceptsRow(self, source_row, source_parent):
+        if not self._filter_text:
+            return True
+        index = self.sourceModel().index(source_row, 0, source_parent)
+        value = str(index.data(Qt.ItemDataRole.DisplayRole) or '')
+        if self._filter_regex is not None:
+            return self._filter_regex.search(value) is not None
+        return self._filter_text.lower() in value.lower()
+
+
 class ComboCheckBox(QComboBox):
+    """Searchable multi-select combo box backed by a persistent item model."""
+
     popupAboutToBeShown = Signal()
 
     def __init__(self, parent=None):
-        super().__init__(parent=None)
-        self.qListWidget = QListWidget()
-        self.qLineEdit = QLineEdit()
-        self.qCheckBox = []
+        super().__init__(parent)
+        self.items = ['ALL DATA']
         self.Selectedrow_num = 0
-        self.items = []
-        self.row_num = 0
-        self.popupAboutToBeShown.connect(self.regex_select)
+        self._updating = False
+
+        self._model = QStandardItemModel(self)
+        self._proxy = _ComboFilterProxyModel(self)
+        self._proxy.setSourceModel(self._model)
+
+        self.qLineEdit = QLineEdit(self)
+        self.qLineEdit.setPlaceholderText('Select tests...')
+        self.qLineEdit.setReadOnly(True)
+        self.setEditable(True)
+        self.setLineEdit(self.qLineEdit)
+
+        self._build_popup()
+        self._model.itemChanged.connect(self._on_item_changed)
+        self.loadItems([])
+
+    def _build_popup(self):
+        popup = QFrame(
+            self, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        popup.setObjectName('comboPopup')
+        popup.setFrameShape(QFrame.Shape.StyledPanel)
+        popup.setMinimumWidth(320)
+        popup.setStyleSheet(APP_QSS + """
+QFrame#comboPopup {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+}
+QListView {
+    background: #FFFFFF;
+    border: none;
+    outline: 0;
+}
+QListView::item {
+    padding: 3px 6px;
+}
+QListView::item:selected {
+    background: #EFF6FF;
+    color: #0F172A;
+}
+""")
+
+        layout = QVBoxLayout(popup)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        self.search_line_edit = QLineEdit(popup)
+        self.search_line_edit.setPlaceholderText('Search tests...')
+        self.search_line_edit.setClearButtonEnabled(True)
+        layout.addWidget(self.search_line_edit)
+
+        buttons_row = QHBoxLayout()
+        buttons_row.setSpacing(6)
+        self._select_all_button = QPushButton('Select All', popup)
+        self._select_filtered_button = QPushButton('Select Filtered', popup)
+        self._clear_button = QPushButton('Clear', popup)
+        buttons_row.addWidget(self._select_all_button)
+        buttons_row.addWidget(self._select_filtered_button)
+        buttons_row.addWidget(self._clear_button)
+        buttons_row.addStretch(1)
+        layout.addLayout(buttons_row)
+
+        self._list_view = QListView(popup)
+        self._list_view.setModel(self._proxy)
+        self._list_view.setUniformItemSizes(True)
+        layout.addWidget(self._list_view, 1)
+
+        self._popup = popup
+        self.search_line_edit.textChanged.connect(self._apply_filter)
+        self._select_all_button.clicked.connect(self.select_all)
+        self._select_filtered_button.clicked.connect(self.select_filtered)
+        self._clear_button.clicked.connect(self.clear)
+        popup.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if (watched is self._popup
+                and event.type() == QEvent.Type.KeyPress
+                and event.key() == Qt.Key.Key_Escape):
+            self.hidePopup()
+            return True
+        return super().eventFilter(watched, event)
 
     def loadItems(self, items):
-        self.items = ['ALL DATA'] + items
-        # self.items.insert(0, 'ALL DATA')
-        self.row_num = len(self.items)
-
-        self.qListWidget = QListWidget()
-        self.qLineEdit = QLineEdit()
-        self.qCheckBox = []
+        self._popup.hide()
+        self.items = ['ALL DATA'] + list(items or [])
+        self._updating = True
+        try:
+            self._model.clear()
+            all_item = QStandardItem('ALL DATA')
+            all_item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled
+                | Qt.ItemFlag.ItemIsSelectable
+                | Qt.ItemFlag.ItemIsUserCheckable)
+            all_item.setCheckState(Qt.CheckState.Unchecked)
+            self._model.appendRow(all_item)
+            self._all_item = all_item
+            for name in self.items[1:]:
+                item = QStandardItem(name)
+                item.setFlags(
+                    Qt.ItemFlag.ItemIsEnabled
+                    | Qt.ItemFlag.ItemIsSelectable
+                    | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Unchecked)
+                self._model.appendRow(item)
+        finally:
+            self._updating = False
+        self.search_line_edit.clear()
+        self._proxy.setFilterText('')
         self.Selectedrow_num = 0
+        self._update_display()
 
-        # self.qLineEdit.setReadOnly(True)
-        self.addQCheckBox(0)
-        self.qCheckBox[0].checkStateChanged.connect(self.All)
-        for i in range(1, self.row_num):
-            self.addQCheckBox(i)
-            self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
-        self.setModel(self.qListWidget.model())
-        self.setView(self.qListWidget)
-        self.setLineEdit(self.qLineEdit)
-        # self.qLineEdit.textChanged.connect(self.printResults)
+    def _apply_filter(self, text):
+        self._proxy.setFilterText(text)
 
-    # Re-write showPopup method, to avoid the incomplete display when too many items
+    def _selected_items(self):
+        selected = []
+        for row in range(1, self._model.rowCount()):
+            item = self._model.item(row)
+            if item.checkState() == Qt.CheckState.Checked:
+                selected.append(item.text())
+        return selected
+
+    def _sync_all_state_locked(self):
+        total = self._model.rowCount() - 1
+        selected_count = sum(
+            1 for row in range(1, self._model.rowCount())
+            if self._model.item(row).checkState() == Qt.CheckState.Checked)
+        if total > 0 and selected_count == total:
+            state = Qt.CheckState.Checked
+        elif selected_count == 0:
+            state = Qt.CheckState.Unchecked
+        else:
+            state = Qt.CheckState.PartiallyChecked
+        if self._all_item.checkState() != state:
+            self._all_item.setCheckState(state)
+
+    def _on_item_changed(self, item):
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            if item is self._all_item:
+                target = (Qt.CheckState.Unchecked
+                          if item.checkState() == Qt.CheckState.Unchecked
+                          else Qt.CheckState.Checked)
+                if item.checkState() == Qt.CheckState.PartiallyChecked:
+                    item.setCheckState(Qt.CheckState.Checked)
+                for row in range(1, self._model.rowCount()):
+                    self._model.item(row).setCheckState(target)
+            else:
+                self._sync_all_state_locked()
+        finally:
+            self._updating = False
+        self._update_display()
+
+    def _update_display(self):
+        selected = self._selected_items()
+        self.Selectedrow_num = len(selected)
+        total = self._model.rowCount() - 1
+        if total > 0 and len(selected) == total:
+            display = 'ALL DATA'
+        elif not selected:
+            display = ''
+        elif len(selected) == 1:
+            display = selected[0]
+        else:
+            preview = ', '.join(selected[:2])
+            if len(selected) > 2:
+                preview += ', ...'
+            display = f"{len(selected)} tests selected: {preview}"
+        self.qLineEdit.setText(display)
+
+    def _set_all_check_state(self, state):
+        self._updating = True
+        try:
+            for row in range(1, self._model.rowCount()):
+                self._model.item(row).setCheckState(state)
+            self._all_item.setCheckState(state)
+        finally:
+            self._updating = False
+        self._update_display()
+
+    def select_all(self):
+        self._set_all_check_state(Qt.CheckState.Checked)
+
+    def select_filtered(self):
+        self._updating = True
+        try:
+            for row in range(1, self._model.rowCount()):
+                source_index = self._model.index(row, 0)
+                if self._proxy.mapFromSource(source_index).isValid():
+                    self._model.item(row).setCheckState(Qt.CheckState.Checked)
+            self._sync_all_state_locked()
+        finally:
+            self._updating = False
+        self._update_display()
+
     def showPopup(self):
+        if self._popup.isVisible():
+            self.hidePopup()
+            return
         self.popupAboutToBeShown.emit()
-        # Select current items
-        select_list = self.Selectlist()
-        # Reload the items
-        self.loadItems(items=self.items[1:])
-        for i in range(1, self.row_num):
-            self.qCheckBox[i].checkStateChanged.disconnect()
-        for select in select_list:
-            index = self.items[:].index(select)
-            # Check the items
-            self.qCheckBox[index].setChecked(True)
-        for i in range(1, self.row_num):
-            self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
-        self.showMessage()
-        return QComboBox.showPopup(self)
+        self.search_line_edit.clear()
+        self._apply_filter('')
+        self._list_view.scrollToTop()
 
-    def addQCheckBox(self, i):
-        self.qCheckBox.append(QCheckBox())
-        qItem = QListWidgetItem(self.qListWidget)
-        self.qCheckBox[i].setText(self.items[i])
-        self.qListWidget.setItemWidget(qItem, self.qCheckBox[i])
+        popup_height = 360
+        width = max(self.width(), self._popup.minimumWidth())
+        pos = self.mapToGlobal(QPoint(0, self.height()))
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            x = min(max(pos.x(), available.left()),
+                    max(available.left(), available.right() - width))
+            y = min(pos.y(), max(available.top(),
+                                 available.bottom() - popup_height))
+            pos = QPoint(x, y)
+        self._popup.resize(width, popup_height)
+        self._popup.move(pos)
+        self._popup.show()
+        self._popup.raise_()
+        self.search_line_edit.setFocus()
+
+    def hidePopup(self):
+        if self._popup.isVisible():
+            self._popup.hide()
 
     def Selectlist(self):
-        Outputlist = [ch.text() for ch in self.qCheckBox[1:] if ch.isChecked()]
-        self.Selectedrow_num = len(Outputlist)
-        return Outputlist
-
-    def showMessage(self):
-        # self.qLineEdit.setReadOnly(False)
-        self.qLineEdit.clear()
-        Outputlist = self.Selectlist()
-
-        if self.Selectedrow_num == 0:
-            # Clear, nothing is selected
-            self.qCheckBox[0].setCheckState(Qt.CheckState.Unchecked)
-            show = ''
-        elif self.Selectedrow_num == self.row_num - 1:
-            # All are selected
-            self.qCheckBox[0].setCheckState(Qt.CheckState.Checked)
-            show = 'ALL DATA'
-        else:
-            # Part is/are selected
-            self.qCheckBox[0].setCheckState(Qt.CheckState.PartiallyChecked)
-            show = ';'.join(Outputlist)
-        self.qLineEdit.setText(show)
-        # self.qLineEdit.setReadOnly(True)
-
-    def All(self, check_state):
-        # disconnect 'showMessage' to improve time performance
-        for i in range(1, self.row_num):
-            self.qCheckBox[i].checkStateChanged.disconnect()
-        if check_state == Qt.CheckState.Checked:
-            for i in range(1, self.row_num):
-                self.qCheckBox[i].setChecked(True)
-            self.showMessage()
-        elif check_state == Qt.CheckState.PartiallyChecked:
-            if self.Selectedrow_num == 0:
-                self.qCheckBox[0].setCheckState(Qt.CheckState.Checked)
-        elif check_state == Qt.CheckState.Unchecked:
-            self.clear()
-            self.showMessage()
-        for i in range(1, self.row_num):
-            self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
-
-    def regex_select(self):
-        text = self.qLineEdit.text()
-        new_tests_list = []  # 保存筛选出来log的列表
-        tests_index_list = []
-        try:
-            if text != '':
-                for index, data in enumerate(self.items[1:]):  # 遍历列表
-                    if re.match(text, data) != None:  # 如果正则匹配出的数据不为None, 就将此数据添加到新列表中
-                        new_tests_list.append(data)
-                        tests_index_list.append(index)
-                if len(tests_index_list) != 0:
-                    self.clear()
-                    for i in range(1, self.row_num):
-                        self.qCheckBox[i].checkStateChanged.disconnect()
-                    for i in tests_index_list:
-                        self.qCheckBox[i + 1].setChecked(True)
-                    for i in range(1, self.row_num):
-                        self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
-                    self.showMessage()
-        except re.error:
-            pass
-        # new_tests_list = list(filter(lambda x: re.match(text, x) != None, self.items[1:]))
-        print(new_tests_list)
-        if len(tests_index_list) != 0:
-            logging.info('Debug message: ' + ', '.join(
-                new_tests_list))  # .error("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
-        else:
-            logging.info('Debug message: ' + 'No Test Instances Found.')
-        pass
+        selected = self._selected_items()
+        self.Selectedrow_num = len(selected)
+        return selected
 
     def clear(self):
-        for i in range(self.row_num):
-            self.qCheckBox[i].setChecked(False)
+        self._set_all_check_state(Qt.CheckState.Unchecked)
 
 
 class MyExceptHook(ABC):

@@ -529,50 +529,6 @@ def test_p0_csv_load_and_paths(app, window):
             os.path.join(tmpdir, "a_s2s_correlation_table")), captured["s2s"]
         assert captured["subcsv"] == os.path.join(tmpdir, "a_extract_tests.csv")
 
-        # Plotting boundaries and mixed-unit ylabel/legend labels.
-        saved_show = gui.plt.show
-        saved_use = gui.matplotlib.use
-        saved_select = window.select_test_menu.Selectlist
-        saved_s2s_select = window.select_s2s_test_menu.Selectlist
-        gui.plt.show = lambda *args, **kwargs: None
-        gui.matplotlib.use = lambda *args, **kwargs: None
-        try:
-            window.select_test_menu.Selectlist = \
-                lambda: ["1000 - VDD", "1001 - IDD"]
-            window.plot_list_of_tests_on_one_figure()
-            fig = gui.plt.gcf()
-            ax = fig.gca()
-            assert ax.get_ylabel() == "Mixed Units", ax.get_ylabel()
-            legend_labels = ax.get_legend_handles_labels()[1]
-            assert any("[V]" in label for label in legend_labels), legend_labels
-            assert any("[A]" in label for label in legend_labels), legend_labels
-            gui.plt.close("all")
-
-            window.select_test_menu.Selectlist = lambda: ["1000 - VDD"]
-            window.plot_list_of_tests_on_one_figure()
-            assert gui.plt.gcf().gca().get_ylabel() == "V"
-            gui.plt.close("all")
-
-            s2s_df = gui.pd.DataFrame(
-                {"LowLimit": [0.0, 0.0], "HiLimit": [1.0, 1.0],
-                 "Mean(site0)": [1.0, 2.0], "Mean(site1)": [1.1, 2.1],
-                 "Mean Delta(Max - Min)": [0.1, 0.1],
-                 "Mean Delta OVer Limit": [0.1, 0.1]},
-                index=["VDD - core", "IDD - core"])
-            window.select_s2s_test_menu.Selectlist = \
-                lambda: ["1000 - VDD - core", "1001 - IDD - core"]
-            window.select_s2s_test_menu.setEnabled(True)
-            window.generate_heatmap_button.setEnabled(True)
-            window.make_s2s_correlation_heatmap(s2s_df)
-            assert window.select_s2s_test_menu.isEnabled()
-            assert window.generate_heatmap_button.isEnabled()
-        finally:
-            gui.plt.show = saved_show
-            gui.matplotlib.use = saved_use
-            window.select_test_menu.Selectlist = saved_select
-            window.select_s2s_test_menu.Selectlist = saved_s2s_select
-            gui.plt.close("all")
-
         # Restore a clean state for later checks.
         window.file_selected = False
         window.file_path = None
@@ -939,6 +895,207 @@ def test_p1_drag_drop_and_dataset_info(app, window):
         window._update_dataset_info()
 
 
+def test_p2_combo_checkbox(app):
+    combo = gui.ComboCheckBox()
+    assert hasattr(combo, "search_line_edit"), "popup search box is missing"
+    assert hasattr(combo, "_model") and hasattr(combo, "_proxy")
+    assert not hasattr(combo, "qCheckBox"), "legacy qCheckBox list should be gone"
+    assert combo.qLineEdit.placeholderText() == "Select tests..."
+    combo.loadItems(["T1", "T2", "1001 - VDD - core", "T3"])
+    assert combo.Selectlist() == []
+    assert combo.qLineEdit.text() == ""
+    model = combo._model
+    proxy = combo._proxy
+    list_view = combo._list_view
+    popup = combo._popup
+    assert model.rowCount() == 5  # ALL DATA + 4 tests
+    assert model.item(0).text() == "ALL DATA"
+    assert model.item(1).flags() & Qt.ItemFlag.ItemIsUserCheckable
+
+    # showPopup must not rebuild model or widgets.
+    combo.showPopup()
+    assert combo._popup.isVisible()
+    assert combo._model is model and combo._proxy is proxy
+    assert combo._list_view is list_view and combo._popup is popup
+
+    # Select all -> ALL DATA.
+    combo._select_all_button.click()
+    assert combo.Selectlist() == ["T1", "T2", "1001 - VDD - core", "T3"]
+    assert combo.qLineEdit.text() == "ALL DATA"
+    assert model.item(0).checkState() == Qt.CheckState.Checked
+
+    # Partial selection: multi text, partial ALL state.
+    model.item(1).setCheckState(Qt.CheckState.Unchecked)
+    assert combo.Selectlist() == ["T2", "1001 - VDD - core", "T3"]
+    text = combo.qLineEdit.text()
+    assert text.startswith("3 tests selected:"), text
+    assert "T2" in text and "1001 - VDD - core" in text, text
+    assert model.item(0).checkState() == Qt.CheckState.PartiallyChecked
+    model.item(3).setCheckState(Qt.CheckState.Unchecked)
+    model.item(4).setCheckState(Qt.CheckState.Unchecked)
+    assert combo.Selectlist() == ["T2"]
+    assert combo.qLineEdit.text() == "T2"
+    assert model.item(0).checkState() == Qt.CheckState.PartiallyChecked
+
+    # Clear button and public clear().
+    combo._clear_button.click()
+    assert combo.Selectlist() == []
+    assert combo.qLineEdit.text() == ""
+    assert model.item(0).checkState() == Qt.CheckState.Unchecked
+    combo._select_all_button.click()
+    combo.clear()
+    assert combo.Selectlist() == []
+    assert combo.qLineEdit.text() == ""
+
+    # Search filter: substring anywhere, case-insensitive; regex; invalid fallback.
+    combo.search_line_edit.setText("vdd")
+    assert proxy.rowCount() == 1, proxy.rowCount()
+    assert proxy.index(0, 0).data() == "1001 - VDD - core"
+    combo.search_line_edit.setText("T[12]")
+    assert proxy.rowCount() == 2, proxy.rowCount()
+    combo.search_line_edit.setText("[")
+    assert proxy.rowCount() == 0, proxy.rowCount()
+    combo.search_line_edit.setText("t1")
+    assert proxy.rowCount() == 1, proxy.rowCount()
+    assert proxy.index(0, 0).data() == "T1"
+    combo._select_filtered_button.click()
+    assert combo.Selectlist() == ["T1"], combo.Selectlist()
+    combo.hidePopup()
+    assert not combo._popup.isVisible()
+
+    # Selection resets on loadItems; 5,000 items open without rebuilding.
+    combo.loadItems(["A", "B"])
+    assert combo.Selectlist() == []
+    assert combo.qLineEdit.text() == ""
+    assert model.rowCount() == 3
+
+    big_items = [f"{1000 + i} - TEST{i}" for i in range(5000)]
+    start = time.perf_counter()
+    combo.loadItems(big_items)
+    combo.showPopup()
+    elapsed = time.perf_counter() - start
+    assert combo._model is model and combo._proxy is proxy
+    assert combo._popup is popup and combo._list_view is list_view
+    assert proxy.rowCount() == 5001, proxy.rowCount()
+    assert elapsed < 1.5, f"5000-item popup took {elapsed:.3f}s"
+    combo.hidePopup()
+
+
+def test_p2_plot_dialog_and_plots(app, window):
+    assert hasattr(gui, "PlotDialog"), "PlotDialog is missing"
+    from matplotlib.figure import Figure
+
+    fig1 = Figure(figsize=(3, 2))
+    fig1.add_subplot(111).plot([1, 2, 3])
+    fig2 = Figure(figsize=(3, 2))
+    fig2.add_subplot(111).plot([3, 2, 1])
+    dialog = gui.PlotDialog(
+        [("2D Correlogram", fig1), ("3D Site Trending", fig2)], window)
+    assert dialog.tabs.count() == 2
+    assert [dialog.tabs.tabText(i) for i in range(2)] == [
+        "2D Correlogram", "3D Site Trending"]
+    assert not dialog.isModal()
+    assert dialog.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    dialog.show()
+    app.processEvents()
+    assert gui.matplotlib.get_backend().lower() == "agg"
+    dialog.close()
+    app.processEvents()
+    assert gui.matplotlib.get_backend().lower() == "agg"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = os.path.join(tmpdir, "plot_csv_log.csv")
+        write_synthetic_csv(csv_path)
+        assert window._load_csv_files([csv_path]) is True
+        saved_select = window.select_test_menu.Selectlist
+        saved_s2s_select = window.select_s2s_test_menu.Selectlist
+        saved_use = gui.matplotlib.use
+        saved_show = gui.plt.show
+
+        def _forbidden(*args, **kwargs):
+            raise AssertionError(
+                "plotting must not call matplotlib.use() or pyplot.show()")
+
+        gui.matplotlib.use = _forbidden
+        gui.plt.show = _forbidden
+        try:
+            window.limits_toggled = True
+            window.select_test_menu.Selectlist = \
+                lambda: ["1000 - VDD", "1001 - IDD"]
+            window.plot_list_of_tests_on_one_figure()
+            assert len(window._plot_dialogs) == 1, window._plot_dialogs
+            trend_dialog = window._plot_dialogs[-1]
+            assert len(trend_dialog.canvases) == 1
+            ax = trend_dialog.canvases[0].figure.axes[0]
+            assert ax.get_ylabel() == "Mixed Units", ax.get_ylabel()
+            legend_labels = [t.get_text() for t in ax.get_legend().get_texts()]
+            assert any("[V]" in label for label in legend_labels), legend_labels
+            assert any("[A]" in label for label in legend_labels), legend_labels
+
+            window.select_test_menu.Selectlist = lambda: ["1000 - VDD"]
+            window.limits_toggled = True
+            window.plot_list_of_tests_on_one_figure()
+            assert len(window._plot_dialogs) == 2, window._plot_dialogs
+            single_dialog = window._plot_dialogs[-1]
+            ax_single = single_dialog.canvases[0].figure.axes[0]
+            assert ax_single.get_ylabel() == "V", ax_single.get_ylabel()
+            single_labels = [
+                t.get_text() for t in ax_single.get_legend().get_texts()]
+            assert "Low Limit" in single_labels, single_labels
+            assert "High Limit" in single_labels, single_labels
+
+            for open_dialog in list(window._plot_dialogs):
+                open_dialog.close()
+            app.processEvents()
+            assert window._plot_dialogs == [], window._plot_dialogs
+
+            s2s_df = gui.pd.DataFrame(
+                {"LowLimit": [0.0, 0.0], "HiLimit": [1.0, 1.0],
+                 "Mean(site0)": [1.0, 2.0], "Mean(site1)": [1.1, 2.1],
+                 "Mean Delta(Max - Min)": [0.1, 0.1],
+                 "Mean Delta OVer Limit": [0.1, 0.1]},
+                index=["VDD - core", "IDD - core"])
+            window.select_s2s_test_menu.Selectlist = \
+                lambda: ["1000 - VDD - core", "1001 - IDD - core"]
+            window.select_s2s_test_menu.setEnabled(True)
+            window.generate_heatmap_button.setEnabled(True)
+            window.make_s2s_correlation_heatmap(s2s_df)
+            assert len(window._plot_dialogs) == 1, window._plot_dialogs
+            s2s_dialog = window._plot_dialogs[-1]
+            assert s2s_dialog.tabs.count() == 2
+            assert [s2s_dialog.tabs.tabText(i) for i in range(2)] == [
+                "2D Correlogram", "3D Site Trending"]
+            assert window.select_s2s_test_menu.isEnabled()
+            assert window.generate_heatmap_button.isEnabled()
+            s2s_dialog.close()
+            app.processEvents()
+            assert window._plot_dialogs == [], window._plot_dialogs
+            assert gui.matplotlib.get_backend().lower() == "agg"
+        finally:
+            gui.matplotlib.use = saved_use
+            gui.plt.show = saved_show
+            window.select_test_menu.Selectlist = saved_select
+            window.select_s2s_test_menu.Selectlist = saved_s2s_select
+            for open_dialog in list(window._plot_dialogs):
+                open_dialog.close()
+            app.processEvents()
+
+        # Restore clean state.
+        window.file_selected = False
+        window.file_path = None
+        window.file_paths = []
+        window.df_csv = gui.pd.DataFrame()
+        window.test_info_list = []
+        window.list_of_test_numbers = []
+        window.list_of_test_numbers_string = []
+        window.tnumber_list = []
+        window.tname_list = []
+        window.sdr_parse = []
+        window.number_of_sites = None
+        window.last_output_path = None
+        window._update_dataset_info()
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -980,22 +1137,6 @@ def main():
     window.select_stdf_rec_menu.setCurrentIndex(4)
     assert window.rec_name == "MIR"
 
-    # ComboCheckBox setCheckState enum paths: ALL -> partial -> none
-    combo = gui.ComboCheckBox()
-    combo.loadItems(["T1", "T2"])
-    combo.showPopup()
-    combo.hidePopup()
-    assert combo.qCheckBox[0].checkState() == Qt.CheckState.Unchecked
-    combo.qCheckBox[0].setChecked(True)
-    assert combo.Selectlist() == ["T1", "T2"]
-    assert combo.qLineEdit.text() == "ALL DATA"
-    combo.qCheckBox[1].setChecked(False)
-    assert combo.Selectlist() == ["T2"]
-    assert combo.qLineEdit.text() == "T2"
-    combo.qCheckBox[0].setCheckState(Qt.CheckState.Unchecked)
-    assert combo.Selectlist() == []
-    assert combo.qLineEdit.text() == ""
-
     # P0 regression coverage
     test_p0_output_stem()
     test_p0_thread_signals_and_errors()
@@ -1009,6 +1150,10 @@ def main():
     test_p1_layout_theme_and_controls(app, window)
     test_p1_func_thread_and_async_reports(app, window)
     test_p1_drag_drop_and_dataset_info(app, window)
+
+    # P2 regression coverage
+    test_p2_combo_checkbox(app)
+    test_p2_plot_dialog_and_plots(app, window)
 
     window.close()
     app.quit()
