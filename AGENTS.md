@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents (Claude Code, Codex, Gemini CLI,
 
 ## Project
 
-`stdf-reader` parses and analyzes STDF (Standard Test Data Format) semiconductor test data. It ships three things: a CLI (`stdf-reader`), an optional PyQt5 GUI (`stdf-reader-gui`), and `pystdf`, a bundled forked STDF parser. Distributed on PyPI under GPL-2.0.
+`stdf-reader` parses and analyzes STDF (Standard Test Data Format) semiconductor test data. It ships three things: a CLI (`stdf-reader`), an optional PySide6 GUI (`stdf-reader-gui`), and `pystdf`, a bundled forked STDF parser. Distributed on PyPI under GPL-3.0-or-later.
 
 ## Commands
 
@@ -26,11 +26,13 @@ python -m stdf_reader.gui
 # Build distributions
 python -m build                    # dist/*.whl + *.tar.gz
 
-# Standalone Windows executable (uses the legacy root script, not the package)
+# Standalone Windows executable (root script is a thin wrapper around stdf_reader.gui)
 pyinstaller --onefile --icon=./img/icon.ico STDF_Reader_GUI.py
 
-# No test suite exists. CI (on tags `V*`) smoke-tests on Python 3.11/3.13/3.14:
-pip install -e . && stdf-reader --help
+# No pytest/unittest suite; tests/gui_smoke.py is the headless GUI smoke test.
+# CI (on tags `V*` and workflow_dispatch) smoke-tests on Python 3.11/3.13/3.14:
+pip install -e ".[gui]" && stdf-reader --help
+QT_QPA_PLATFORM=offscreen EXPECTED_QT_PLATFORM=offscreen python tests/gui_smoke.py
 stdf-reader extract-record sample_stdf/demofile.stdf --type MIR
 # then builds the Windows exe on Python 3.11.
 ```
@@ -40,14 +42,14 @@ Sample STDF inputs are in [sample_stdf/](sample_stdf/) (`a595.stdf`, `demofile.s
 ## Package layout
 
 - [stdf_reader/](stdf_reader/) — the installed package. `__version__` lives in [stdf_reader/__init__.py](stdf_reader/__init__.py) and drives the setuptools dynamic version.
-  - [cli.py](stdf_reader/cli.py) — argparse CLI; lazy-imports heavy modules inside each `cmd_*` so PyQt5 is not required.
-  - [gui.py](stdf_reader/gui.py) — PyQt5 main window (`Application` class).
+  - [cli.py](stdf_reader/cli.py) — argparse CLI; lazy-imports heavy modules inside each `cmd_*` so PySide6 is not required.
+  - [gui.py](stdf_reader/gui.py) — PySide6 main window (`Application` class).
   - [FileRead.py](stdf_reader/FileRead.py) — STDF → CSV/XLSX/ASCII conversion sinks.
   - [analysis.py](stdf_reader/analysis.py) — GUI-free report/statistics/chart generation (CLI uses this; GUI delegates to it).
   - [Backend.py](stdf_reader/Backend.py) — matplotlib plotting primitives plus Cp/Cpk math, shared by GUI and `analysis.py`.
   - [Threads.py](stdf_reader/Threads.py) — `QThread` wrappers around conversion/report work for the GUI.
-- [pystdf/](pystdf/) — forked PySTDF parser (GPL). `pystdf/V4.py` defines every STDF record type and its `fieldMap`; `pystdf/IO.py` holds the binary `Parser`. `pystdf/explorer/` is dead wxPython code, excluded from the package.
-- Root-level `STDF_Reader_GUI.py` is a pre-refactor copy of `stdf_reader/gui.py`, kept because the PyInstaller CI step and README build from it; do not treat it as the source of truth. `V4_2007.py` is unused.
+- [pystdf/](pystdf/) — forked PySTDF parser (GPL-2.0-or-later). `pystdf/V4.py` defines every STDF record type and its `fieldMap`; `pystdf/IO.py` holds the binary `Parser`. `pystdf/explorer/` is dead wxPython code, excluded from the package.
+- Root-level `STDF_Reader_GUI.py` is a thin wrapper around `stdf_reader.gui:main`, kept because the PyInstaller CI step and README build from it. `V4_2007.py` is unused.
 
 ## Data flow
 
@@ -60,8 +62,8 @@ When changing the CSV format, update both the writer in `FileRead.py` and the 16
 
 ## Conventions and gotchas
 
-- **No PyQt5 in `analysis.py`.** Keep report/reporting logic importable without the GUI extra. matplotlib must use the `Agg` backend there.
-- **Progress callbacks** are `Optional[Callable[[int], None]]` (0–100). The GUI passes `self.progress_bar.setValue`; the CLI passes `CliProgressBar.emit`, which deliberately duck-types `pyqtSignal` (`.emit()`, no-op `.connect()`) so `FileReaders.to_csv()` runs headless.
+- **No PySide6 in `analysis.py`.** Keep report/reporting logic importable without the GUI extra. matplotlib must use the `Agg` backend there.
+- **Progress callbacks** are `Optional[Callable[[int], None]]` (0–100). The GUI passes `self.progress_bar.setValue`; the CLI passes `CliProgressBar.emit`, which deliberately duck-types PySide6 `Signal` (`.emit()`, no-op `.connect()`) so `FileReaders.to_csv()` runs headless.
 - **GUI dead-code pattern.** Most report methods in `gui.py` delegate to `analysis.py` and then `return`; the original implementation is retained below the return as unreachable reference code. Look for `# --- Original code below (kept as reference, unreachable) ---` before assuming code is live.
 - **STDF record handling** special cases matter: `EXEC_TYP` (`93000` vs IG-XL) changes PMR field usage; MPR records fan out into multiple pseudo-tests; duplicate test instances get `_AppearedN` suffixes; `ignore_tnum` sets all test numbers to `0`, `ignore_chnum` drops the third whitespace token of a test name. Preserve these when touching `MyTestResultProfiler.after_send`.
 - **Logging**: CLI logs to `%LOCALAPPDATA%/stdf-reader/app.log` (or `~/.stdf-reader/app.log`); GUI logs to `app.log` beside the script (`sys._MEIPASS` when frozen).

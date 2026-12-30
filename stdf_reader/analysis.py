@@ -2,7 +2,7 @@
 """
 Standalone analysis functions for STDF data processing.
 Extracted from STDF_Reader_GUI for use in CLI and other contexts.
-No GUI (PyQt5) dependencies.
+No GUI (PySide6) dependencies.
 """
 
 import numpy as np
