@@ -17,7 +17,6 @@ from pathlib import Path
 # FILE READING AND PARSING #
 ############################
 
-# So sad there is no detaial document about PySTDF, thanks to Thomas's code as sample
 class FileReaders(ABC):
 
     @staticmethod

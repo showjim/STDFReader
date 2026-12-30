@@ -5,8 +5,7 @@ import os
 import time
 import numpy as np
 import pandas as pd
-from PyQt5.QtCore import *
-from PyQt5.QtWidgets import *
+from PySide6.QtCore import QThread, Signal
 
 import matplotlib
 
@@ -20,8 +19,8 @@ from stdf_reader.FileRead import FileReaders
 
 # Attempt to utilize multithreading so the program doesn't feel like it's crashing every time I do literally anything
 class PdfWriterThread(QThread):
-    notify_progress_bar = pyqtSignal(int)
-    notify_status_text = pyqtSignal(str)
+    notify_progress_bar = Signal(int)
+    notify_status_text = Signal(str)
 
     def __init__(self, file_path, all_data, ptr_data, number_of_sites, selected_tests, limits_toggled,
                  list_of_test_numbers, site_list, group_by_file, parent=None):
@@ -140,36 +139,9 @@ class PdfWriterThread(QThread):
                 self.notify_progress_bar.emit(99)
 
 
-class TextParseThread(QThread):
-    notify_status_text = pyqtSignal(str)
-
-    def __init__(self, parent=None):
-
-        QThread.__init__(self, parent)
-
-    # Opens and reads a file to parse the data
-    def run(self):
-
-        self.notify_status_text.emit('Parsing to .txt, please wait...')
-        filterboi = 'STDF (*.stdf *.std)'
-        filepath = QFileDialog.getOpenFileName(
-            caption='Open STDF File', filter=filterboi)
-
-        if filepath[0] == '':
-
-            self.notify_status_text.emit('Please select a file')
-            pass
-
-        else:
-
-            FileReaders.process_file(filepath[0])
-            self.notify_status_text.emit(
-                str(filepath[0].split('/')[-1] + '_parsed.txt created!'))
-
-
 class CsvParseThread(QThread):
-    notify_status_text = pyqtSignal(str)
-    notify_progress_bar = pyqtSignal(int)
+    notify_status_text = Signal(str)
+    notify_progress_bar = Signal(int)
 
     def __init__(self, file_path, ignore_TNUM=False, output_one_file=True, ignore_chnum=False, parent=None):
 
@@ -212,7 +184,7 @@ class CsvParseThread(QThread):
 
 
 class XlsxParseThread(QThread):
-    notify_status_text = pyqtSignal(str)
+    notify_status_text = Signal(str)
 
     def __init__(self, file_path, parent=None):
 
@@ -235,7 +207,7 @@ class XlsxParseThread(QThread):
 
 
 class SingleRecParseThread(QThread):
-    notify_status_text = pyqtSignal(str)
+    notify_status_text = Signal(str)
 
     def __init__(self, file_path, rec_name, parent=None):
         QThread.__init__(self, parent)
@@ -262,7 +234,7 @@ class SingleRecParseThread(QThread):
 
 
 class DiagParseThread(QThread):
-    notify_status_text = pyqtSignal(str)
+    notify_status_text = Signal(str)
 
     def __init__(self, file_path, parent=None):
 

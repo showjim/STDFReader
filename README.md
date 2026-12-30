@@ -108,7 +108,7 @@ Extract the entire ZIP, then run `STDF_Reader_GUI.exe` inside the `STDF_Reader_G
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.11 or higher
 - pip package manager
 - Windows, macOS, or Linux operating system
 
@@ -262,7 +262,7 @@ python STDF_Reader_GUI.py
 
 ## License
 
-This project is licensed under the [GNU General Public License v2.0](LICENSE).
+This project is licensed under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

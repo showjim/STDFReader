@@ -57,8 +57,8 @@ CLI_VERSION = _get_cli_version()
 
 class CliProgressBar:
     """
-    Beautiful terminal progress bar, compatible with pyqtSignal(int).emit().
-    Drop-in replacement so FileReaders.to_csv() works without PyQt5.
+    Beautiful terminal progress bar, compatible with PySide6 Signal(int).emit().
+    Drop-in replacement so FileReaders.to_csv() works without PySide6.
     """
 
     def __init__(self, description="Processing", width=35):
@@ -91,7 +91,7 @@ class CliProgressBar:
             sys.stdout.write(f'\r  {self.description} [{bar}] {pct:3d}%  done in {elapsed:.1f}s  \n')
 
     def connect(self, *args):
-        """No-op for compatibility with pyqtSignal.connect()."""
+        """No-op for compatibility with PySide6 Signal.connect()."""
         pass
 
 

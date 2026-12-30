@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,9 +7,9 @@ name = "stdf-reader"
 dynamic = ["version"]
 description = "STDF (Standard Test Data Format) file reader, parser, and analysis tool for semiconductor test data"
 readme = "README.md"
-license = "GPL-2.0-only"
-license-files = ["LICENSE"]
-requires-python = ">=3.9"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSES/*", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.11"
 authors = [
     { name = "Chao Zhou" },
 ]
@@ -20,8 +20,6 @@ classifiers = [
     "Intended Audience :: Manufacturing",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -33,14 +31,14 @@ dependencies = [
     "pandas>=2.0",
     "xlsxwriter>=3.0",
     "matplotlib>=3.7",
-    "PyPDF>=3.0",
+    "pypdf>=3.0",
     "chardet>=5.0",
 ]
 
 [project.optional-dependencies]
 gui = [
-    "PyQt5>=5.15,!=5.15.12",
-    "qtawesome>=1.2",
+    "PySide6-Essentials>=6.10.3,<7",
+    "qtawesome>=1.4.2",
 ]
 dev = [
     "pyinstaller>=5.0",
@@ -55,6 +53,9 @@ stdf-reader-gui = "stdf_reader.gui:main"
 [tool.setuptools.packages.find]
 include = ["stdf_reader*", "pystdf*"]
 exclude = ["pystdf.explorer*"]
+
+[tool.setuptools.package-data]
+stdf_reader = ["img/icon.ico"]
 
 [tool.setuptools.dynamic]
 version = {attr = "stdf_reader.__version__"}

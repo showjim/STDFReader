@@ -1,23 +1,3 @@
-# -*- coding:utf-8 -*-
-###################################################
-# STDF Reader Tool                                #
-# Version: Beta 0.8                               #
-#                                                 #
-# Sep. 18, 2019                                   #
-# A light STDF reader and analysis tool           #
-# A project forked from Thomas Kaunzinger         #
-#                                                 #
-# References:                                     #
-# PySTDF Library                                  #
-# PyQt5                                           #
-# numpy                                           #
-# matplotlib                                      #
-# countrymarmot (cp + cpk)                        #
-# PyPDF                                          #
-# ZetCode + sentdex (PyQt tutorials)              #
-# My crying soul because there's no documentation #
-###################################################
-
 ###################################################
 
 #######################
@@ -25,21 +5,21 @@
 #######################
 
 # import fix_qt_import_error
-# from PyQt5.QtWidgets import QWidget, QDesktopWidget, QApplication, QToolTip, QPushButton
-from PyQt5.QtWidgets import *
-from PyQt5.QtGui import *
-from PyQt5.QtCore import *
+from PySide6.QtWidgets import *
+from PySide6.QtGui import *
+from PySide6.QtCore import *
 
 from pystdf.Writers import *
 
 from abc import ABC
 import numpy as np
 import pandas as pd
-import time, datetime, logging, re, csv
+import time, datetime, logging, re, csv, sys
 import xlsxwriter
 import qtawesome as qta
 import os
 import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 
@@ -49,6 +29,8 @@ from stdf_reader.FileRead import FileReaders
 from stdf_reader.Threads import PdfWriterThread, CsvParseThread, XlsxParseThread, DiagParseThread, SingleRecParseThread
 from stdf_reader import analysis as stdf_analysis
 from stdf_reader import __version__ as Version
+
+pathname = os.path.dirname(__file__)
 
 
 ###################################################
@@ -66,6 +48,7 @@ class Application(QMainWindow):  # QWidget):
 
         # Have to read the imported .txt file but I'm not totally sure how
         self.data = None
+        self.m_drag = False
         self.number_of_sites = None
         self.list_of_test_numbers = []
         self.list_of_test_numbers_string = []
@@ -94,13 +77,13 @@ class Application(QMainWindow):  # QWidget):
         # Set icon for window, the img path should be full absolute path for compiling
         self.pix = QPixmap(os.path.join(pathname, 'img', 'icon.ico'))
         icon = QIcon()
-        icon.addPixmap(self.pix, QIcon.Normal, QIcon.Off)
+        icon.addPixmap(self.pix, QIcon.Mode.Normal, QIcon.State.Off)
         self.setWindowIcon(icon)
 
         # Set the window title
         self.window_title = QLabel()
         self.window_title.setText('STDF Reader ' + Version)
-        self.window_title.setFont(QFont("Times", 14, weight=QFont.Bold))
+        self.window_title.setFont(QFont("Times", 14, weight=QFont.Weight.Bold))
         self.window_title_img = QLabel()
         self.window_title_img.setPixmap(self.pix)
         # self.window_title_img.setGeometry(0, 100, 3, 3)
@@ -122,7 +105,7 @@ class Application(QMainWindow):  # QWidget):
 
         self.status_text = QLabel()
         self.status_text.setText('Welcome!')
-        self.status_text.setFont(QFont("Times", 12, weight=QFont.Bold))
+        self.status_text.setFont(QFont("Times", 12, weight=QFont.Weight.Bold))
 
         self.step_1 = QGroupBox('Step 1: Convert to CSV')
 
@@ -164,12 +147,12 @@ class Application(QMainWindow):  # QWidget):
 
         self.limit_toggle = QCheckBox('Plot against failure limits', self)
         self.limit_toggle.setChecked(True)
-        self.limit_toggle.stateChanged.connect(self.toggler)
+        self.limit_toggle.checkStateChanged.connect(self.toggler)
         self.limits_toggled = True
 
         self.group_toggle = QCheckBox('Plot tendency by file', self)
         self.group_toggle.setChecked(False)
-        self.group_toggle.stateChanged.connect(self.group_by_file)
+        self.group_toggle.checkStateChanged.connect(self.group_by_file)
         self.group_toggled = False
 
         self.plot_tests_button = QPushButton(qta.icon('mdi.trending-up', color='red', color_active='orange'),
@@ -188,7 +171,7 @@ class Application(QMainWindow):  # QWidget):
         # toggle for enable cherry pick of site data
         self.cherry_pick_toggle = QCheckBox('Enable Cherry-Pick', self)
         self.cherry_pick_toggle.setChecked(False)
-        self.cherry_pick_toggle.stateChanged.connect(self.enable_cherry_pick_flag)
+        self.cherry_pick_toggle.checkStateChanged.connect(self.enable_cherry_pick_flag)
         self.cherry_pick_toggled = False
         # Input the selected site list, split by comma
         self.selected_site_line_edit = QLineEdit()
@@ -198,19 +181,19 @@ class Application(QMainWindow):  # QWidget):
         # toggle for enable analyse log with setting "Ignore Test Number"
         self.ignore_TNUM_toggle = QCheckBox('Ignore Test Number', self)
         self.ignore_TNUM_toggle.setChecked(False)
-        self.ignore_TNUM_toggle.stateChanged.connect(self.enable_ignore_tnum_flag)
+        self.ignore_TNUM_toggle.checkStateChanged.connect(self.enable_ignore_tnum_flag)
         self.ignore_TNUM_toggled = False
 
         # toggle for enable analyse log with setting "Ignore Test Number"
         self.ignore_chnum_toggle = QCheckBox('Ignore Channel Number', self)
         self.ignore_chnum_toggle.setChecked(False)
-        self.ignore_chnum_toggle.stateChanged.connect(self.enable_ignore_chnum_flag)
+        self.ignore_chnum_toggle.checkStateChanged.connect(self.enable_ignore_chnum_flag)
         self.ignore_chnum_toggled = False
 
         # toggle for enable analyse log with setting "output converted csv as one file"
         self.output_one_file_toggle = QCheckBox('Output as one file', self)
         self.output_one_file_toggle.setChecked(True)
-        self.output_one_file_toggle.stateChanged.connect(self.enable_output_one_file_flag)
+        self.output_one_file_toggle.checkStateChanged.connect(self.enable_output_one_file_flag)
         self.output_one_file_toggled = True
 
         # Generates a correlation report for site2site compare
@@ -247,8 +230,8 @@ class Application(QMainWindow):  # QWidget):
         self.select_stdf_rec_menu.setToolTip('Select the single record to extract')
         self.select_stdf_rec_menu.addItems(['DTR', 'GDR', 'TSR', 'GDR_ZIP', 'MIR'])
         self.rec_name = 'DTR'
-        self.select_stdf_rec_menu.currentIndexChanged[str].connect(self.get_rec_name)  # 条目发生改变，发射信号，传递条目内容
-        #self.select_stdf_rec_menu.highlighted[str].connect(self.get_rec_name)  # 在下拉列表中，鼠标移动到某个条目时发出信号，传递条目内容
+        self.select_stdf_rec_menu.currentTextChanged.connect(self.get_rec_name)  # 条目发生改变，发射信号，传递条目内容
+        #self.select_stdf_rec_menu.textHighlighted.connect(self.get_rec_name)  # 在下拉列表中，鼠标移动到某个条目时发出信号，传递条目内容
         # Button to parse a single record type to atdf .csv
         self.stdf_upload_button_single_rec = QPushButton(qta.icon('mdi.selection-search', color='green', color_active='black'),
                                                    'Parse STD/STDF to .csv table')
@@ -451,11 +434,10 @@ class Application(QMainWindow):  # QWidget):
             '''QPushButton{background:#6DDF6D;border-radius:5px;}QPushButton:hover{background:green;}''')
 
         self.setWindowOpacity(0.95)  # 设置窗口透明度
-        self.setWindowFlag(Qt.FramelessWindowHint)  # 隐藏边框
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)  # 隐藏边框
         pe = QPalette()
         self.setAutoFillBackground(True)
-        # pe.setColor(QPalette.Window, Qt.lightGray)  # 设置背景色
-        pe.setColor(QPalette.Background, Qt.lightGray)
+        pe.setColor(QPalette.ColorRole.Window, QColor(Qt.GlobalColor.lightGray))
         self.setPalette(pe)
 
         # Window settings
@@ -464,31 +446,33 @@ class Application(QMainWindow):  # QWidget):
     def aboutecho(self):
         QMessageBox.information(
             self, 'About', 'Author：Chao Zhou \n verion ' + Version + ' \n 感谢您的使用！ \n zhouchao486@gmail.com ',
-            QMessageBox.Ok)
+            QMessageBox.StandardButton.Ok)
 
     # Centers the window
     def center(self):
         window = self.frameGeometry()
-        center_point = QDesktopWidget().availableGeometry().center()
-        window.moveCenter(center_point)
-        self.move(window.topLeft())
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            center_point = screen.availableGeometry().center()
+            window.moveCenter(center_point)
+            self.move(window.topLeft())
 
     # 重写三个方法使我们的Example窗口支持拖动,上面参数window就是拖动对象
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.m_drag = True
-            self.m_DragPosition = event.globalPos() - self.pos()
+            self.m_DragPosition = event.globalPosition().toPoint() - self.pos()
             event.accept()
-            self.setCursor(QCursor(Qt.OpenHandCursor))
+            self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
 
-    def mouseMoveEvent(self, QMouseEvent):
-        if Qt.LeftButton and self.m_drag:
-            self.move(QMouseEvent.globalPos() - self.m_DragPosition)
-            QMouseEvent.accept()
+    def mouseMoveEvent(self, event):
+        if self.m_drag:
+            self.move(event.globalPosition().toPoint() - self.m_DragPosition)
+            event.accept()
 
-    def mouseReleaseEvent(self, QMouseEvent):
+    def mouseReleaseEvent(self, event):
         self.m_drag = False
-        self.setCursor(QCursor(Qt.ArrowCursor))
+        self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
 
     # Opens and reads a file to parse the data
     def open_parsing_dialog(self):
@@ -520,7 +504,7 @@ class Application(QMainWindow):  # QWidget):
         # the native file-dialog automatically sorts the selected files (which may not be the case on all platforms).
         # However, Qt's built-in file-dialog doesn't have this behaviour
         filepath = QFileDialog.getOpenFileNames(
-            caption='Open STDF or GZ File', filter=filterboi, options=QFileDialog.DontUseNativeDialog)
+            caption='Open STDF or GZ File', filter=filterboi, options=QFileDialog.Option.DontUseNativeDialog)
 
         self.status_text.update()
         self.stdf_upload_button.setEnabled(False)
@@ -595,12 +579,12 @@ class Application(QMainWindow):  # QWidget):
 
     def set_progress_bar_max(self):
         self.progress_bar.setMaximum(100)
-        QMessageBox.information(self, 'Go ahead, bro', 'Parse Complete !', QMessageBox.Ok)
+        QMessageBox.information(self, 'Go ahead, bro', 'Parse Complete !', QMessageBox.StandardButton.Ok)
 
     # Checks if the toggle by limits mark is checked or not
     def toggler(self, state):
 
-        if state == Qt.Checked:
+        if state == Qt.CheckState.Checked:
             self.limits_toggled = True
         else:
             self.limits_toggled = False
@@ -608,14 +592,14 @@ class Application(QMainWindow):  # QWidget):
     # Checks if the plot rhe tendency group by file or not
     def group_by_file(self, state):
 
-        if state == Qt.Checked:
+        if state == Qt.CheckState.Checked:
             self.group_toggled = True
         else:
             self.group_toggled = False
 
     def enable_cherry_pick_flag(self, state):
 
-        if state == Qt.Checked:
+        if state == Qt.CheckState.Checked:
             self.cherry_pick_toggled = True
             self.selected_site_line_edit.setEnabled(True)
         else:
@@ -624,21 +608,21 @@ class Application(QMainWindow):  # QWidget):
 
     def enable_ignore_tnum_flag(self, state):
 
-        if state == Qt.Checked:
+        if state == Qt.CheckState.Checked:
             self.ignore_TNUM_toggled = True
         else:
             self.ignore_TNUM_toggled = False
 
     def enable_ignore_chnum_flag(self, state):
 
-        if state == Qt.Checked:
+        if state == Qt.CheckState.Checked:
             self.ignore_chnum_toggled = True
         else:
             self.ignore_chnum_toggled = False
 
     def enable_output_one_file_flag(self, state):
 
-        if state == Qt.Checked:
+        if state == Qt.CheckState.Checked:
             self.output_one_file_toggled = True
         else:
             self.output_one_file_toggled = False
@@ -666,13 +650,13 @@ class Application(QMainWindow):  # QWidget):
                 if len(self.file_paths) != len(site_list):
                     QMessageBox.information(
                         self, 'Error', "File count mismatch with input site list!",
-                        QMessageBox.Ok)
+                        QMessageBox.StandardButton.Ok)
                     return
                 cherry_pick_sites = [int(s) for s in site_list]
         try:
             data = stdf_analysis.load_csv_data(self.file_paths, cherry_pick_sites)
         except ValueError as e:
-            QMessageBox.information(self, 'Warning', str(e), QMessageBox.Ok)
+            QMessageBox.information(self, 'Warning', str(e), QMessageBox.StandardButton.Ok)
             return
         self.df_csv = data.df_csv
         self.test_info_list = data.test_info_list
@@ -715,7 +699,7 @@ class Application(QMainWindow):  # QWidget):
                     if len(self.file_paths) != len(site_list):
                         QMessageBox.information(
                             self, 'Error', "File count mismatch with input site list!",
-                            QMessageBox.Ok)
+                            QMessageBox.StandardButton.Ok)
                         break
                 site_index = int(site_list[i])
                 csv_data = csv_data[csv_data['SITE_NUM'].isin([site_index])].copy()
@@ -768,7 +752,7 @@ class Application(QMainWindow):  # QWidget):
         else:
             QMessageBox.information(
                 self, 'Warning', "Empty line in loaded file!",
-                QMessageBox.Ok)
+                QMessageBox.StandardButton.Ok)
 
     # Opens and reads a file to parse the data. Much of this is what was done in main() from the text version
     def open_text(self):
@@ -777,7 +761,7 @@ class Application(QMainWindow):  # QWidget):
         # filepath = QFileDialog.getOpenFileName(
         #     caption='Open .csv File', filter=filterboi)
         filepath = QFileDialog.getOpenFileNames(
-            caption='Open .csv File', filter=filterboi, options=QFileDialog.DontUseNativeDialog)
+            caption='Open .csv File', filter=filterboi, options=QFileDialog.Option.DontUseNativeDialog)
 
         self.file_paths = filepath[0]
 
@@ -1546,7 +1530,7 @@ class Application(QMainWindow):  # QWidget):
         return correlation_df
 
     def make_s2s_correlation_heatmap(self, correlation_df):
-        matplotlib.use('qt5Agg')
+        matplotlib.use('QtAgg')
         self.select_s2s_test_menu.setEnabled(False)
         self.generate_heatmap_button.setEnabled(False)
         self.selected_s2s_tests = self.select_s2s_test_menu.Selectlist()
@@ -1818,7 +1802,7 @@ class Application(QMainWindow):  # QWidget):
             self.status_text.setText('Please select a file')
 
     def plot_list_of_tests_on_one_figure(self):
-        matplotlib.use('qt5Agg')
+        matplotlib.use('QtAgg')
         # self.number_of_sites
         # self.sdr_parse
         self.selected_tests = self.select_test_menu.Selectlist()
@@ -1868,36 +1852,8 @@ class Application(QMainWindow):  # QWidget):
     def get_rec_name(self, txt):
         self.rec_name = txt
 
-class ComboxSTDF(QWidget):
-    def __init__(self):
-        super().__init__()
-        # 设置标题
-        self.setWindowTitle('ComBox例子')
-        # 设置初始界面大小
-        self.resize(300, 200)
-
-        # 实例化QComBox对象
-        self.cb = QComboBox(self)
-        self.cb.move(100, 20)
-
-        # 单个添加条目
-        self.cb.addItem('C')
-        self.cb.addItem('C++')
-        self.cb.addItem('Python')
-        # 多个添加条目
-        self.cb.addItems(['Java', 'C#', 'PHP'])
-
-        # 信号
-        self.cb.currentIndexChanged[str].connect(self.print_value) # 条目发生改变，发射信号，传递条目内容
-        self.cb.currentIndexChanged[int].connect(self.print_value)  # 条目发生改变，发射信号，传递条目索引
-        self.cb.highlighted[str].connect(self.print_value)  # 在下拉列表中，鼠标移动到某个条目时发出信号，传递条目内容
-        self.cb.highlighted[int].connect(self.print_value)  # 在下拉列表中，鼠标移动到某个条目时发出信号，传递条目索引
-
-    def print_value(self, i):
-        print(i)
-
 class ComboCheckBox(QComboBox):
-    popupAboutToBeShown = pyqtSignal()
+    popupAboutToBeShown = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent=None)
@@ -1921,10 +1877,10 @@ class ComboCheckBox(QComboBox):
 
         # self.qLineEdit.setReadOnly(True)
         self.addQCheckBox(0)
-        self.qCheckBox[0].stateChanged.connect(self.All)
+        self.qCheckBox[0].checkStateChanged.connect(self.All)
         for i in range(1, self.row_num):
             self.addQCheckBox(i)
-            self.qCheckBox[i].stateChanged.connect(self.showMessage)
+            self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
         self.setModel(self.qListWidget.model())
         self.setView(self.qListWidget)
         self.setLineEdit(self.qLineEdit)
@@ -1938,13 +1894,13 @@ class ComboCheckBox(QComboBox):
         # Reload the items
         self.loadItems(items=self.items[1:])
         for i in range(1, self.row_num):
-            self.qCheckBox[i].stateChanged.disconnect()
+            self.qCheckBox[i].checkStateChanged.disconnect()
         for select in select_list:
             index = self.items[:].index(select)
             # Check the items
             self.qCheckBox[index].setChecked(True)
         for i in range(1, self.row_num):
-            self.qCheckBox[i].stateChanged.connect(self.showMessage)
+            self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
         self.showMessage()
         return QComboBox.showPopup(self)
 
@@ -1966,15 +1922,15 @@ class ComboCheckBox(QComboBox):
 
         if self.Selectedrow_num == 0:
             # Clear, nothing is selected
-            self.qCheckBox[0].setCheckState(0)
+            self.qCheckBox[0].setCheckState(Qt.CheckState.Unchecked)
             show = ''
         elif self.Selectedrow_num == self.row_num - 1:
             # All are selected
-            self.qCheckBox[0].setCheckState(2)
+            self.qCheckBox[0].setCheckState(Qt.CheckState.Checked)
             show = 'ALL DATA'
         else:
             # Part is/are selected
-            self.qCheckBox[0].setCheckState(1)
+            self.qCheckBox[0].setCheckState(Qt.CheckState.PartiallyChecked)
             show = ';'.join(Outputlist)
         self.qLineEdit.setText(show)
         # self.qLineEdit.setReadOnly(True)
@@ -1982,19 +1938,19 @@ class ComboCheckBox(QComboBox):
     def All(self, check_state):
         # disconnect 'showMessage' to improve time performance
         for i in range(1, self.row_num):
-            self.qCheckBox[i].stateChanged.disconnect()
-        if check_state == 2:
+            self.qCheckBox[i].checkStateChanged.disconnect()
+        if check_state == Qt.CheckState.Checked:
             for i in range(1, self.row_num):
                 self.qCheckBox[i].setChecked(True)
             self.showMessage()
-        elif check_state == 1:
+        elif check_state == Qt.CheckState.PartiallyChecked:
             if self.Selectedrow_num == 0:
-                self.qCheckBox[0].setCheckState(2)
-        elif check_state == 0:
+                self.qCheckBox[0].setCheckState(Qt.CheckState.Checked)
+        elif check_state == Qt.CheckState.Unchecked:
             self.clear()
             self.showMessage()
         for i in range(1, self.row_num):
-            self.qCheckBox[i].stateChanged.connect(self.showMessage)
+            self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
 
     def regex_select(self):
         text = self.qLineEdit.text()
@@ -2009,11 +1965,11 @@ class ComboCheckBox(QComboBox):
                 if len(tests_index_list) != 0:
                     self.clear()
                     for i in range(1, self.row_num):
-                        self.qCheckBox[i].stateChanged.disconnect()
+                        self.qCheckBox[i].checkStateChanged.disconnect()
                     for i in tests_index_list:
                         self.qCheckBox[i + 1].setChecked(True)
                     for i in range(1, self.row_num):
-                        self.qCheckBox[i].stateChanged.connect(self.showMessage)
+                        self.qCheckBox[i].checkStateChanged.connect(self.showMessage)
                     self.showMessage()
         except re.error:
             pass
@@ -2060,7 +2016,7 @@ def main():
     sys.excepthook = MyExceptHook.handle_exception
     app = QApplication(sys.argv)
     nice = Application()
-    sys.exit(app.exec_())
+    sys.exit(app.exec())
 
 
 if __name__ == '__main__':

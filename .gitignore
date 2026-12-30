@@ -9,6 +9,7 @@
 *.log
 *.txt
 !requirements.txt
+!LICENSES/*.txt
 *.spec
 *.exe
 .DS_Store
