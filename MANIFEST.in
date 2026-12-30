@@ -3,5 +3,6 @@ include README.md
 include THIRD_PARTY_NOTICES.md
 recursive-include LICENSES *
 recursive-include stdf_reader *.py
+include stdf_reader/img/icon.ico
 recursive-include pystdf *.py
 prune pystdf/explorer

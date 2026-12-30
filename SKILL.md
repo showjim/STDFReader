@@ -9,7 +9,7 @@ This skill provides access to the STDF Reader CLI tool for parsing and analyzing
 
 ## Prerequisites
 
-Install via pip (python version 3.9+):
+Install via pip (python version 3.11+):
 ```bash
 pip install stdf-reader
 ```

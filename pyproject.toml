@@ -54,5 +54,8 @@ stdf-reader-gui = "stdf_reader.gui:main"
 include = ["stdf_reader*", "pystdf*"]
 exclude = ["pystdf.explorer*"]
 
+[tool.setuptools.package-data]
+stdf_reader = ["img/icon.ico"]
+
 [tool.setuptools.dynamic]
 version = {attr = "stdf_reader.__version__"}

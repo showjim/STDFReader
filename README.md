@@ -108,7 +108,7 @@ Extract the entire ZIP, then run `STDF_Reader_GUI.exe` inside the `STDF_Reader_G
 
 ### Prerequisites
 
-- Python 3.9 or higher
+- Python 3.11 or higher
 - pip package manager
 - Windows, macOS, or Linux operating system
 

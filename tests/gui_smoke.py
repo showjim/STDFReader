@@ -25,6 +25,8 @@ def main():
 
     window = gui.Application()
     assert window.windowTitle() == "STDF Reader " + gui.Version
+    assert not window.pix.isNull(), "window icon failed to load"
+    assert not window.windowIcon().isNull(), "window icon failed to set"
 
     # Matplotlib default backend stays Agg until a plot button switches to QtAgg
     assert gui.matplotlib.get_backend().lower() == "agg"
