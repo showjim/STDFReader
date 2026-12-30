@@ -262,7 +262,7 @@ python STDF_Reader_GUI.py
 
 ## License
 
-This project is licensed under the [GNU General Public License v2.0](LICENSE).
+This project is licensed under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,9 +7,9 @@ name = "stdf-reader"
 dynamic = ["version"]
 description = "STDF (Standard Test Data Format) file reader, parser, and analysis tool for semiconductor test data"
 readme = "README.md"
-license = "GPL-2.0-only"
-license-files = ["LICENSE"]
-requires-python = ">=3.9"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSES/*", "THIRD_PARTY_NOTICES.md"]
+requires-python = ">=3.11"
 authors = [
     { name = "Chao Zhou" },
 ]
@@ -20,8 +20,6 @@ classifiers = [
     "Intended Audience :: Manufacturing",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
