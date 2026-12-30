@@ -51,6 +51,27 @@ class FakeSignal:
             slot(*args)
 
 
+class FakeQSettings:
+    """In-memory QSettings stand-in so tests never touch user preferences."""
+
+    store = {}
+    writes = []
+
+    def __init__(self, organization, application):
+        self.organization = organization
+        self.application = application
+
+    def value(self, key, default=None):
+        return FakeQSettings.store.get(key, default)
+
+    def setValue(self, key, value):
+        FakeQSettings.store[key] = value
+        FakeQSettings.writes.append((key, value))
+
+    def sync(self):
+        pass
+
+
 class FakeThread:
     """Signal-compatible stand-in for QThread tasks in synchronous tests."""
 
@@ -1096,6 +1117,94 @@ def test_p2_plot_dialog_and_plots(app, window):
         window._update_dataset_info()
 
 
+def test_p3_qsettings_preferences(app, window):
+    FakeQSettings.store.clear()
+    FakeQSettings.writes.clear()
+    saved_settings_cls = gui.QSettings
+    gui.QSettings = FakeQSettings
+    windows = []
+    try:
+        first = gui.Application()  # default restore_settings=True
+        windows.append(first)
+        assert isinstance(getattr(first, "_settings", None), FakeQSettings)
+        first.resize(900, 520)
+        first.move(60, 70)
+        app.processEvents()
+        first.limit_toggle.setChecked(False)
+        first.ignore_TNUM_toggle.setChecked(True)
+        first.output_one_file_toggle.setChecked(False)
+        first.cherry_pick_toggle.setChecked(True)
+        first._last_dir = "/tmp/stdf-last-dir"
+        first.close()
+        app.processEvents()
+
+        assert "window/geometry" in FakeQSettings.store, FakeQSettings.store
+        assert FakeQSettings.store["paths/last_dir"] == "/tmp/stdf-last-dir"
+        assert FakeQSettings.store["toggles/limit"] is False
+        assert FakeQSettings.store["toggles/ignore_tnum"] is True
+        assert FakeQSettings.store["toggles/output_one_file"] is False
+        assert FakeQSettings.store["toggles/cherry_pick"] is True
+
+        second = gui.Application()
+        windows.append(second)
+        app.processEvents()
+        assert second._settings is not None
+        assert second.height() == 520, (second.width(), second.height())
+        assert second.width() >= 820
+        assert second.limit_toggle.isChecked() is False
+        assert second.limits_toggled is False
+        assert second.ignore_TNUM_toggle.isChecked() is True
+        assert second.ignore_TNUM_toggled is True
+        assert second.output_one_file_toggle.isChecked() is False
+        assert second.output_one_file_toggled is False
+        assert second.cherry_pick_toggle.isChecked() is True
+        assert second.cherry_pick_toggled is True
+        assert second.selected_site_line_edit.isEnabled() is True
+        assert second._last_dir == "/tmp/stdf-last-dir"
+
+        # File dialogs start in the last used directory.
+        captured = {}
+        saved_names = gui.QFileDialog.getOpenFileNames
+        saved_name = gui.QFileDialog.getOpenFileName
+        gui.QFileDialog.getOpenFileNames = staticmethod(
+            lambda *a, **k: (captured.update(k) or ([], "")))
+        gui.QFileDialog.getOpenFileName = staticmethod(
+            lambda *a, **k: (captured.update(k) or ("", "")))
+        try:
+            second.open_text()
+            assert captured.get("dir") == "/tmp/stdf-last-dir", captured
+            captured.clear()
+            second.open_parsing_dialog_xlsx()
+            assert captured.get("dir") == "/tmp/stdf-last-dir", captured
+        finally:
+            gui.QFileDialog.getOpenFileNames = saved_names
+            gui.QFileDialog.getOpenFileName = saved_name
+
+        # Wrong/offscreen geometry is corrected back to a visible screen.
+        assert hasattr(second, "_ensure_on_screen")
+        second.setGeometry(-5000, -5000, 820, 420)
+        second._ensure_on_screen()
+        screen = gui.QApplication.primaryScreen().availableGeometry()
+        assert screen.contains(second.frameGeometry().center()), \
+            (screen, second.frameGeometry())
+
+        # restore_settings=False neither reads nor writes preferences.
+        writes_before = len(FakeQSettings.writes)
+        isolated = gui.Application(restore_settings=False)
+        windows.append(isolated)
+        assert getattr(isolated, "_settings", None) is None
+        isolated.close()
+        app.processEvents()
+        assert len(FakeQSettings.writes) == writes_before
+    finally:
+        for window_ in windows:
+            window_.close()
+        app.processEvents()
+        gui.QSettings = saved_settings_cls
+        FakeQSettings.store.clear()
+        FakeQSettings.writes.clear()
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -1107,7 +1216,7 @@ def main():
     assert hasattr(Threads.PdfWriterThread, "notify_progress_bar")
     assert hasattr(Threads.PdfWriterThread, "notify_status_text")
 
-    window = gui.Application()
+    window = gui.Application(restore_settings=False)
     assert window.windowTitle() == "STDF Reader " + gui.Version
     assert not window.pix.isNull(), "window icon failed to load"
     assert not window.windowIcon().isNull(), "window icon failed to set"
@@ -1154,6 +1263,9 @@ def main():
     # P2 regression coverage
     test_p2_combo_checkbox(app)
     test_p2_plot_dialog_and_plots(app, window)
+
+    # P3 regression coverage
+    test_p3_qsettings_preferences(app, window)
 
     window.close()
     app.quit()

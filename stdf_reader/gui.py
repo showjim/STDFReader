@@ -312,8 +312,11 @@ class PlotDialog(QDialog):
 class Application(QMainWindow):  # QWidget):
 
     # Construct me
-    def __init__(self):
+    def __init__(self, restore_settings=True):
         super().__init__()
+        self._settings = (QSettings('stdf-reader', 'stdf-reader-gui')
+                          if restore_settings else None)
+        self._last_dir = ''
 
         # Have to read the imported .txt file but I'm not totally sure how
         self.data = None
@@ -618,6 +621,7 @@ class Application(QMainWindow):  # QWidget):
         self.selected_site_line_edit.setEnabled(False)
 
         self.main_window()
+        self._restore_preferences()
 
     # Tab for data analysis
     def tab_data_analysis(self):
@@ -829,7 +833,7 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.setText('Parsing to .txt, please wait...')
         filterboi = 'STDF (*.stdf *.std)'
         filepath = QFileDialog.getOpenFileName(
-            caption='Open STDF File', filter=filterboi)
+            caption='Open STDF File', filter=filterboi, dir=self._last_dir)
 
         if filepath[0] == '':
 
@@ -855,7 +859,8 @@ class Application(QMainWindow):  # QWidget):
         # the native file-dialog automatically sorts the selected files (which may not be the case on all platforms).
         # However, Qt's built-in file-dialog doesn't have this behaviour
         filepath = QFileDialog.getOpenFileNames(
-            caption='Open STDF or GZ File', filter=filterboi, options=QFileDialog.Option.DontUseNativeDialog)
+            caption='Open STDF or GZ File', filter=filterboi,
+            dir=self._last_dir, options=QFileDialog.Option.DontUseNativeDialog)
 
         paths = filepath[0]
         if not paths:
@@ -873,7 +878,7 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.setText('Parsing to .xlsx file, please wait...')
         filterboi = 'STDF (*.stdf *.std)'
         filepath = QFileDialog.getOpenFileName(
-            caption='Open STDF File', filter=filterboi)
+            caption='Open STDF File', filter=filterboi, dir=self._last_dir)
 
         path = filepath[0]
         if not path:
@@ -881,6 +886,7 @@ class Application(QMainWindow):  # QWidget):
             return
 
         self.status_text.update()
+        self._remember_last_dir(path)
         self.progress_bar.setMaximum(0)
         self.threaded_xlsx_parser = XlsxParseThread(path)
         self.threaded_xlsx_parser.notify_status_text.connect(self.on_update_text)
@@ -893,7 +899,7 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.setText('Parsing to .csv file, please wait...')
         filterboi = 'STDF (*.stdf *.std)'
         filepath = QFileDialog.getOpenFileName(
-            caption='Open STDF File', filter=filterboi)
+            caption='Open STDF File', filter=filterboi, dir=self._last_dir)
         rec_name = self.rec_name
 
         path = filepath[0]
@@ -902,6 +908,7 @@ class Application(QMainWindow):  # QWidget):
             return
 
         self.status_text.update()
+        self._remember_last_dir(path)
         self.progress_bar.setMaximum(0)
         self.threaded_single_rec_parser = SingleRecParseThread(path, rec_name)
         self.threaded_single_rec_parser.notify_status_text.connect(self.on_update_text)
@@ -914,7 +921,7 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.setText('Parsing Diagnosis file to .csv, please wait...')
         filterboi = 'STDF (*.stdf *.std);;GZ (*.stdf.gz *.std.gz)'
         filepath = QFileDialog.getOpenFileName(
-            caption='Open STDF or GZ File', filter=filterboi)
+            caption='Open STDF or GZ File', filter=filterboi, dir=self._last_dir)
 
         path = filepath[0]
         if not path:
@@ -922,6 +929,7 @@ class Application(QMainWindow):  # QWidget):
             return
 
         self.status_text.update()
+        self._remember_last_dir(path)
         self.progress_bar.setMaximum(0)
         self.threaded_diagnosis_parser = DiagParseThread(path)
         self.threaded_diagnosis_parser.notify_status_text.connect(self.on_update_text)
@@ -972,11 +980,79 @@ class Application(QMainWindow):  # QWidget):
         QMessageBox.information(self, 'Go ahead, bro', 'Parse Complete !', QMessageBox.StandardButton.Ok)
 
     def closeEvent(self, event):
+        self._save_preferences()
         for thread in list(getattr(self, '_active_threads', [])):
             thread.requestInterruption()
         for dialog in list(getattr(self, '_plot_dialogs', [])):
             dialog.close()
         super().closeEvent(event)
+
+    def _settings_bool(self, key, default):
+        value = self._settings.value(key, default)
+        if isinstance(value, str):
+            return value.strip().lower() in ('1', 'true', 'yes', 'on')
+        return bool(value)
+
+    def _restore_preferences(self):
+        if self._settings is None:
+            return
+        geometry = self._settings.value('window/geometry')
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+            self._ensure_on_screen()
+        last_dir = self._settings.value('paths/last_dir', '')
+        self._last_dir = str(last_dir) if last_dir else ''
+        self.limit_toggle.setChecked(
+            self._settings_bool('toggles/limit', True))
+        self.group_toggle.setChecked(
+            self._settings_bool('toggles/group', False))
+        self.ignore_TNUM_toggle.setChecked(
+            self._settings_bool('toggles/ignore_tnum', False))
+        self.ignore_chnum_toggle.setChecked(
+            self._settings_bool('toggles/ignore_chnum', False))
+        self.output_one_file_toggle.setChecked(
+            self._settings_bool('toggles/output_one_file', True))
+        self.cherry_pick_toggle.setChecked(
+            self._settings_bool('toggles/cherry_pick', False))
+
+    def _save_preferences(self):
+        if self._settings is None:
+            return
+        self._settings.setValue('window/geometry', self.saveGeometry())
+        self._settings.setValue('paths/last_dir', self._last_dir)
+        self._settings.setValue('toggles/limit', self.limit_toggle.isChecked())
+        self._settings.setValue('toggles/group', self.group_toggle.isChecked())
+        self._settings.setValue(
+            'toggles/ignore_tnum', self.ignore_TNUM_toggle.isChecked())
+        self._settings.setValue(
+            'toggles/ignore_chnum', self.ignore_chnum_toggle.isChecked())
+        self._settings.setValue(
+            'toggles/output_one_file', self.output_one_file_toggle.isChecked())
+        self._settings.setValue(
+            'toggles/cherry_pick', self.cherry_pick_toggle.isChecked())
+        self._settings.sync()
+
+    def _ensure_on_screen(self):
+        screens = QApplication.screens()
+        if not screens:
+            return
+        frame = self.frameGeometry()
+        for screen in screens:
+            if screen.availableGeometry().contains(frame.center()):
+                return
+        primary = QApplication.primaryScreen() or screens[0]
+        available = primary.availableGeometry()
+        frame = self.frameGeometry()
+        frame.moveCenter(available.center())
+        self.move(frame.topLeft())
+
+    def _remember_last_dir(self, paths):
+        if isinstance(paths, str):
+            paths = [paths]
+        for path in paths or []:
+            if path:
+                self._last_dir = os.path.dirname(os.path.abspath(path))
+                return
 
     def _show_plot_dialog(self, plots):
         dialog = PlotDialog(plots, self)
@@ -1212,6 +1288,7 @@ class Application(QMainWindow):  # QWidget):
         if not paths:
             self.status_text.setText('Please select a file')
             return
+        self._remember_last_dir(paths)
         self.progress_bar.setMinimum(0)
         self.progress_bar.setMaximum(100)
         self.progress_bar.setValue(0)
@@ -1260,7 +1337,8 @@ class Application(QMainWindow):  # QWidget):
         # filepath = QFileDialog.getOpenFileName(
         #     caption='Open .csv File', filter=filterboi)
         filepath = QFileDialog.getOpenFileNames(
-            caption='Open .csv File', filter=filterboi, options=QFileDialog.Option.DontUseNativeDialog)
+            caption='Open .csv File', filter=filterboi, dir=self._last_dir,
+            options=QFileDialog.Option.DontUseNativeDialog)
 
         paths = filepath[0]
         if not paths:
@@ -1273,6 +1351,7 @@ class Application(QMainWindow):  # QWidget):
         if not paths:
             self.status_text.setText('Please select a file')
             return False
+        self._remember_last_dir(paths)
         self.file_paths = list(paths)
         self.file_path = paths[0]
         self.txt_upload_button.setEnabled(False)
@@ -2241,7 +2320,7 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.setText('Transposing CSV file, please wait...')
         filterboi = 'CSV (*.csv)'
         filepath = QFileDialog.getOpenFileName(
-            caption='Open CSV File', filter=filterboi)
+            caption='Open CSV File', filter=filterboi, dir=self._last_dir)
 
         path = filepath[0]
         if not path:
@@ -2249,6 +2328,7 @@ class Application(QMainWindow):  # QWidget):
             return
 
         self.status_text.update()
+        self._remember_last_dir(path)
         task = FuncThread(lambda progress_cb: stdf_analysis.transpose_csv(path))
         task.notify_progress_bar.connect(self.on_progress)
 
