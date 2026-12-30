@@ -1,0 +1,1 @@
+pyinstaller --icon=img\icon.ico --add-data "img/icon.ico;img" -w --name=STDF_Reader_GUI STDF_Reader_GUI.py

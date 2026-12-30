@@ -1,0 +1,134 @@
+# Smoke-tests the package across supported Python versions and publishes a
+# Windows GUI ZIP on release tags.
+# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+
+name: Python application
+
+on:
+  push:
+    tags:
+      - 'V*'
+
+permissions:
+  contents: read
+
+env:
+  WINDOWS_ZIP: STDF_Reader_GUI_${{ github.ref_name }}.zip
+
+jobs:
+  test:
+    name: Test Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13", "3.14"]
+
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install package
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .
+
+    - name: Smoke test
+      run: |
+        stdf-reader --help
+        python -c "from stdf_reader import __version__; print(__version__)"
+
+    - name: Extract MIR record
+      run: |
+        stdf-reader extract-record sample_stdf/demofile.stdf --type MIR
+        python - <<'PY'
+        import pandas as pd
+        df = pd.read_csv("sample_stdf/demofile.stdf_MIR_Rec.csv")
+        assert df.shape == (1, 38), df.shape
+        assert df.loc[0, "LOT_ID"] == "W118892", df.loc[0, "LOT_ID"]
+        print("MIR OK", df.shape)
+        PY
+
+  build-exe:
+    name: Build Windows GUI ZIP
+    needs: test
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v5
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: 3.11
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+
+    - name: Test pip install
+      run: |
+        pip install -e .
+        stdf-reader --help
+        python -c "from stdf_reader import __version__; print(__version__)"
+
+    - name: Smoke test Windows Qt startup
+      timeout-minutes: 2
+      run: python -c "from stdf_reader import gui; app = gui.QApplication([]); assert app.platformName() == 'windows'"
+
+    - name: Build Windows GUI
+      run: .\compile.bat
+
+    - name: Package Windows GUI
+      run: |
+        $bundle = 'dist/STDF_Reader_GUI'
+        if (!(Test-Path "$bundle/STDF_Reader_GUI.exe" -PathType Leaf) -or
+            !(Test-Path "$bundle/_internal" -PathType Container)) {
+          throw 'Incomplete Windows GUI bundle'
+        }
+        python -m zipfile -c "dist/$env:WINDOWS_ZIP" $bundle
+
+    - name: Upload Windows ZIP
+      uses: actions/upload-artifact@v5
+      with:
+        name: STDF_Reader_GUI
+        path: dist/${{ env.WINDOWS_ZIP }}
+        compression-level: 0
+        if-no-files-found: error
+        retention-days: 3
+
+  publish-windows:
+    name: Publish Windows ZIP to GitHub Releases
+    needs: build-exe
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download Windows ZIP
+      uses: actions/download-artifact@v8
+      with:
+        name: STDF_Reader_GUI
+        path: dist/
+
+    - name: Publish release asset
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        archive="dist/$WINDOWS_ZIP"
+        test -s "$archive"
+        if ! assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name'); then
+          gh release create "$GITHUB_REF_NAME" "$archive" --verify-tag \
+            --title "STDFReader Beta $GITHUB_REF_NAME" --generate-notes
+        elif ! grep -Fxq "$WINDOWS_ZIP" <<< "$assets"; then
+          gh release upload "$GITHUB_REF_NAME" "$archive"
+        else
+          echo "$WINDOWS_ZIP already published for $GITHUB_REF_NAME; skipping upload."
+        fi

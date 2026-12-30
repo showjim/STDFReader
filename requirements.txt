@@ -1,0 +1,9 @@
+PyQt5~=5.15.7,!=5.15.12
+numpy~=2.4.4
+pandas~=3.0.2
+xlsxwriter~=3.0.3
+qtawesome~=1.2.1
+matplotlib~=3.10.8
+PyPDF~=6.9.2
+chardet~=5.2.0
+pyinstaller
