@@ -72,6 +72,7 @@ class PdfWriterThread(QThread):
         self.group_by_file = group_by_file
         self.list_of_test_numbers = list_of_test_numbers
         self.sdr_parse = site_list
+        self.output_path = None
 
     def _write_with_retry(self, pp, output_path):
         """Write the PDF, retrying briefly when the destination is locked."""
@@ -156,6 +157,7 @@ class PdfWriterThread(QThread):
 
             if not self._write_with_retry(pp, output_path):
                 return
+            self.output_path = output_path
             self.notify_status_text.emit('PDF written successfully!')
             del pp
             self.notify_progress_bar.emit(100)
@@ -184,6 +186,7 @@ class CsvParseThread(QThread):
         self.ignore_TNUM = ignore_TNUM
         self.ignore_chnum = ignore_chnum
         self.output_one_file = output_one_file
+        self.output_path = None
 
     # Opens and reads a file to parse the data
     def run(self):
@@ -220,6 +223,7 @@ class CsvParseThread(QThread):
                     self.notify_status_text.emit(
                         str(os.path.basename(output_file_name) + '_csv_log.csv created!'))
 
+            self.output_path = outputs[-1]
             if len(outputs) == 1:
                 self.notify_done.emit(
                     os.path.basename(outputs[0]) + ' created!')
@@ -238,6 +242,7 @@ class XlsxParseThread(QThread):
     def __init__(self, file_path, parent=None):
         QThread.__init__(self, parent)
         self.filepath = file_path
+        self.output_path = None
 
     # Opens and reads a file to parse the data
     def run(self):
@@ -247,6 +252,7 @@ class XlsxParseThread(QThread):
                 return
 
             FileReaders.to_excel(self.filepath)
+            self.output_path = str(self.filepath + "_excel.xlsx")
             message = str(os.path.basename(self.filepath) + '_excel.xlsx created!')
             self.notify_status_text.emit(message)
             self.notify_done.emit(message)
@@ -265,6 +271,7 @@ class SingleRecParseThread(QThread):
         self.filepath = file_path
         self.rec_name = rec_name
         self.isExtract = False
+        self.output_path = None
 
     def run(self):
         try:
@@ -278,6 +285,7 @@ class SingleRecParseThread(QThread):
 
             output = FileReaders.rec_to_csv(self.filepath, self.rec_name, self.isExtract)
             if output:
+                self.output_path = output
                 message = os.path.basename(output) + " created!"
                 self.notify_status_text.emit(message)
                 self.notify_done.emit(message)
@@ -298,6 +306,7 @@ class DiagParseThread(QThread):
     def __init__(self, file_path, parent=None):
         QThread.__init__(self, parent)
         self.filepath = file_path
+        self.output_path = None
 
     # Opens and reads a file to parse the data
     def run(self):
@@ -308,6 +317,7 @@ class DiagParseThread(QThread):
 
             output_file_name = self.filepath
             FileReaders.to_ASCII(self.filepath)
+            self.output_path = str(output_file_name + "_diag_log.csv")
             message = str(os.path.basename(output_file_name) + '_diag_log.csv created!')
             self.notify_status_text.emit(message)
             self.notify_done.emit(message)

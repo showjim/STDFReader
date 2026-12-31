@@ -83,6 +83,7 @@ class FakeThread:
         self.notify_done = FakeSignal()
         self.notify_error = FakeSignal()
         self.finished = FakeSignal()
+        self.output_path = None
         self.started = False
         self.deleted = False
         self.interrupted = False
@@ -1472,7 +1473,7 @@ def test_final_load_edge_cases(app, window):
                               staticmethod(lambda *a, **k: popups.append(a))):
                 assert window._load_csv_files([upper_csv]) is False
             assert window.file_selected is False
-            assert not window.selected_site_line_edit.isEnabled()
+            assert window.selected_site_line_edit.isEnabled() is True
             assert window.test_info_list == []
             assert window.number_of_sites is None
             assert "failed" in window.status_text.text().lower(), \
@@ -1496,6 +1497,15 @@ def test_final_load_edge_cases(app, window):
             assert window.number_of_sites is None
             assert window.sdr_parse == []
             assert window.df_csv.empty
+
+            window.cherry_pick_toggle.setChecked(False)
+            for suffix in (".txt", ".std"):
+                window.status_text.setText("")
+                assert window._load_csv_files(
+                    [os.path.join(tmpdir, "legacy" + suffix)]) is False
+                assert "unsupported" in window.status_text.text().lower()
+                assert window.file_selected is False
+                assert not window.selected_site_line_edit.isEnabled()
         finally:
             logging.disable(saved_level)
             window.cherry_pick_toggle.setChecked(False)
@@ -1547,6 +1557,438 @@ def test_final_single_rec_no_output(app, window):
         assert window.progress_bar.maximum() == 100
     finally:
         gui.QMessageBox.information = saved_information
+
+
+def test_p4_visual_fixes(app, window):
+    # V1: both blue primary buttons must carry white icons.
+    for button in (window.stdf_upload_button, window.txt_upload_button):
+        image = button.icon().pixmap(16, 16).toImage()
+        bright = 0
+        for y in range(image.height()):
+            for x in range(image.width()):
+                color = image.pixelColor(x, y)
+                if (color.alpha() > 0 and color.red() >= 225
+                        and color.green() >= 225 and color.blue() >= 225):
+                    bright += 1
+        assert bright > 0, f"{button.text()} icon is not white"
+
+    # V2: native checkbox indicators with checkmark + right padding.
+    assert "QCheckBox::indicator" not in gui.APP_QSS, \
+        "custom indicator block hides the native checkmark"
+    assert "padding-right: 8px" in gui.APP_QSS
+    window.tabs.setCurrentIndex(0)
+    window.limit_toggle.setEnabled(True)
+    window.limit_toggle.setChecked(True)
+    app.processEvents()
+    checkbox_image = window.limit_toggle.grab().toImage()
+    dark_neutral = 0
+    for y in range(checkbox_image.height()):
+        for x in range(min(20, checkbox_image.width())):
+            color = checkbox_image.pixelColor(x, y)
+            channels = (color.red(), color.green(), color.blue())
+            if max(channels) - min(channels) <= 40 and sum(channels) / 3 <= 150:
+                dark_neutral += 1
+    assert dark_neutral > 2, "checked checkbox should draw a native checkmark"
+    gap = (window.ignore_chnum_toggle.geometry().left()
+           - window.ignore_TNUM_toggle.geometry().right() - 1)
+    assert gap >= 8, gap
+
+    # V3: progress bar reads as a track and keeps text contrast.
+    progress_qss = gui.APP_QSS[gui.APP_QSS.index("QProgressBar"):
+                               gui.APP_QSS.index("QSizeGrip")]
+    assert "background: #E2E8F0" in progress_qss
+    assert "border: none" in progress_qss
+    assert "color: #0F172A" in progress_qss
+    assert "#60A5FA" in progress_qss
+    window.progress_bar.setMaximum(100)
+    window.progress_bar.setValue(0)
+    app.processEvents()
+    assert window.progress_bar.text() == "0%"
+    window.progress_bar.setValue(100)
+    app.processEvents()
+    assert window.progress_bar.text() == "100%"
+    window.progress_bar.setValue(0)
+
+    # V4: left-aligned tab bar and rounded combo drop-down with visible arrow.
+    assert "QTabWidget::tab-bar" in gui.APP_QSS
+    assert "alignment: left" in gui.APP_QSS
+    assert "QComboBox::drop-down" in gui.APP_QSS
+    window.tabs.setCurrentIndex(2)
+    app.processEvents()
+    assert window.tabs.tabBar().mapTo(window.tabs, QPoint(0, 0)).x() <= 2
+    combo_image = window.select_stdf_rec_menu.grab().toImage()
+    arrow_dark = 0
+    for x in range(max(0, combo_image.width() - 24),
+                   max(0, combo_image.width() - 4)):
+        for y in range(4, max(4, combo_image.height() - 4)):
+            color = combo_image.pixelColor(x, y)
+            if color.red() < 200 or color.green() < 200 or color.blue() < 200:
+                arrow_dark += 1
+    assert arrow_dark > 3, "combo drop-down arrow must remain visible"
+    window.tabs.setCurrentIndex(0)
+    app.processEvents()
+    window.limit_toggle.setChecked(True)
+
+    # Easter egg must remain intact.
+    assert not window.button_about.icon().isNull()
+    assert "#F7D674" in window.button_about.styleSheet()
+
+
+def test_p4_combo_filter_and_popup(app):
+    combo = gui.ComboCheckBox()
+    combo.loadItems(["ALPHA", "BETA", "GAMMA"])
+    combo.search_line_edit.setText("all")
+    assert combo._proxy.rowCount() == 0, "ALL DATA row must be filtered out"
+    combo.search_line_edit.setText("data")
+    assert combo._proxy.rowCount() == 0, "ALL DATA row must be filtered out"
+    combo.search_line_edit.setText("beta")
+    assert combo._proxy.rowCount() == 1
+    assert combo._proxy.index(0, 0).data() == "BETA"
+    combo.search_line_edit.clear()
+
+    combo.showPopup()
+    assert combo._popup.isVisible()
+    combo._popup.hide()  # emulate Qt.Popup auto-hide from an outside click
+    app.processEvents()
+    combo.showPopup()
+    assert not combo._popup.isVisible(), \
+        "showPopup immediately after auto-hide must be suppressed"
+    time.sleep(0.16)
+    combo.showPopup()
+    assert combo._popup.isVisible()
+    combo.hidePopup()
+    combo.showPopup()
+    assert combo._popup.isVisible(), \
+        "programmatic hidePopup must not suppress the next showPopup"
+    combo.hidePopup()
+    assert not combo._popup.isVisible()
+
+
+def test_p4_output_tracking(app, window):
+    # Worker threads record the actual output path.
+    with patched_attr(Threads.FileReaders, "to_csv",
+                      staticmethod(lambda *a, **k: None)):
+        csv_thread = Threads.CsvParseThread(["/tmp/one.stdf"])
+        csv_thread.run()
+        assert csv_thread.output_path == "/tmp/one.stdf_csv_log.csv", \
+            csv_thread.output_path
+        multi_thread = Threads.CsvParseThread(
+            ["/tmp/a.stdf", "/tmp/b.stdf"], output_one_file=False)
+        multi_thread.run()
+        assert multi_thread.output_path == "/tmp/b.stdf_csv_log.csv", \
+            multi_thread.output_path
+    with patched_attr(Threads.FileReaders, "to_excel",
+                      staticmethod(lambda *a, **k: None)):
+        xlsx_thread = Threads.XlsxParseThread("/tmp/a.stdf")
+        xlsx_thread.run()
+        assert xlsx_thread.output_path == "/tmp/a.stdf_excel.xlsx", \
+            xlsx_thread.output_path
+    with patched_attr(Threads.FileReaders, "rec_to_csv",
+                      staticmethod(lambda *a, **k: "/tmp/a.stdf_MIR_Rec.csv")):
+        rec_thread = Threads.SingleRecParseThread("/tmp/a.stdf", "MIR")
+        rec_thread.run()
+        assert rec_thread.output_path == "/tmp/a.stdf_MIR_Rec.csv", \
+            rec_thread.output_path
+    with patched_attr(Threads.FileReaders, "rec_to_csv",
+                      staticmethod(lambda *a, **k: None)):
+        missing_thread = Threads.SingleRecParseThread("/tmp/a.stdf", "MIR")
+        missing_thread.run()
+        assert missing_thread.output_path is None
+    with patched_attr(Threads.FileReaders, "to_ASCII",
+                      staticmethod(lambda *a, **k: None)):
+        diag_thread = Threads.DiagParseThread("/tmp/a.stdf")
+        diag_thread.run()
+        assert diag_thread.output_path == "/tmp/a.stdf_diag_log.csv", \
+            diag_thread.output_path
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        pdf_base = os.path.join(tmpdir, "sample")
+        pdf_df = gui.pd.DataFrame(
+            {"SITE_NUM": [0, 0], "1000 - VDD": [1.0, 2.0]})
+
+        class _FakePdfWriter:
+            def append(self, reader):
+                self.reader = reader
+
+            def write(self, path):
+                with open(path, "wb") as fh:
+                    fh.write(b"%PDF-1.4\n")
+
+        class _FakePdfPages:
+            def __init__(self, path):
+                self.path = path
+
+            def savefig(self, fig):
+                pass
+
+            def close(self):
+                pass
+
+        with patched_attr(Threads, "PdfWriter", _FakePdfWriter), \
+             patched_attr(Threads, "PdfPages", _FakePdfPages), \
+             patched_attr(Threads, "PdfReader", lambda path: object()), \
+             patched_attr(Threads.Backend, "plot_everything_from_one_test",
+                          staticmethod(lambda *a, **k: object())), \
+             patched_attr(Threads.plt, "figure", lambda *a, **k: None), \
+             patched_attr(Threads.plt, "close", lambda *a, **k: None):
+            pdf_thread = Threads.PdfWriterThread(
+                file_path=pdf_base, all_data=pdf_df,
+                ptr_data=[("VDD", "5.5", "4.5", "V", "1000")],
+                number_of_sites=1, selected_tests=["1000 - VDD"],
+                limits_toggled=False,
+                list_of_test_numbers=[["1000", "VDD"]],
+                site_list=[0], group_by_file=False)
+            errors, dones = [], []
+            pdf_thread.notify_error.connect(errors.append)
+            pdf_thread.notify_done.connect(dones.append)
+            pdf_thread.run()
+            assert errors == [], errors
+            assert pdf_thread.output_path == pdf_base + "_results.pdf", \
+                pdf_thread.output_path
+            assert dones, "PDF completion should emit notify_done"
+
+    class _OutputFakeThread(FakeThread):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.output_path = None
+
+    window.file_selected = False
+    window.file_path = None
+    window.last_output_path = None
+    window.open_output_folder_button.setEnabled(False)
+    window._update_dataset_info()
+    saved_information = gui.QMessageBox.information
+    gui.QMessageBox.information = staticmethod(lambda *a, **k: None)
+    try:
+        # Step 1 CSV conversion alone enables Open Output Folder.
+        saved_cls = gui.CsvParseThread
+        gui.CsvParseThread = _OutputFakeThread
+        try:
+            window.stdf_upload_button.setEnabled(True)
+            window._parse_stdf_to_csv(["/tmp/in.stdf"])
+            task = window.threaded_csv_parser
+            assert isinstance(task, _OutputFakeThread) and task.started
+            task.output_path = "/tmp/in.stdf_csv_log.csv"
+            task.notify_done.emit("in.stdf_csv_log.csv created!")
+            task.finished.emit()
+            assert window.last_output_path == "/tmp/in.stdf_csv_log.csv"
+            assert window.open_output_folder_button.isEnabled()
+        finally:
+            gui.CsvParseThread = saved_cls
+
+        # XLSX export.
+        window.last_output_path = None
+        window.open_output_folder_button.setEnabled(False)
+        saved_cls = gui.XlsxParseThread
+        gui.XlsxParseThread = _OutputFakeThread
+        try:
+            with patched_attr(gui.QFileDialog, "getOpenFileName",
+                              staticmethod(lambda *a, **k: ("/tmp/in.stdf", ""))):
+                window.open_parsing_dialog_xlsx()
+            task = window.threaded_xlsx_parser
+            task.output_path = "/tmp/in.stdf_excel.xlsx"
+            task.notify_done.emit("in.stdf_excel.xlsx created!")
+            task.finished.emit()
+            assert window.last_output_path == "/tmp/in.stdf_excel.xlsx"
+            assert window.open_output_folder_button.isEnabled()
+        finally:
+            gui.XlsxParseThread = saved_cls
+
+        # Single-record extraction: no output must not enable the folder button.
+        window.last_output_path = None
+        window.open_output_folder_button.setEnabled(False)
+        saved_cls = gui.SingleRecParseThread
+        gui.SingleRecParseThread = _OutputFakeThread
+        try:
+            with patched_attr(gui.QFileDialog, "getOpenFileName",
+                              staticmethod(lambda *a, **k: ("/tmp/in.stdf", ""))):
+                window.open_parsing_single_rec()
+            task = window.threaded_single_rec_parser
+            task.notify_done.emit("")
+            task.finished.emit()
+            assert window.last_output_path is None
+            assert not window.open_output_folder_button.isEnabled()
+
+            with patched_attr(gui.QFileDialog, "getOpenFileName",
+                              staticmethod(lambda *a, **k: ("/tmp/in.stdf", ""))):
+                window.open_parsing_single_rec()
+            task = window.threaded_single_rec_parser
+            task.output_path = "/tmp/in.stdf_MIR_Rec.csv"
+            task.notify_done.emit("in.stdf_MIR_Rec.csv created!")
+            task.finished.emit()
+            assert window.last_output_path == "/tmp/in.stdf_MIR_Rec.csv"
+            assert window.open_output_folder_button.isEnabled()
+        finally:
+            gui.SingleRecParseThread = saved_cls
+
+        # Diagnosis ASCII conversion.
+        window.last_output_path = None
+        window.open_output_folder_button.setEnabled(False)
+        saved_cls = gui.DiagParseThread
+        gui.DiagParseThread = _OutputFakeThread
+        try:
+            with patched_attr(gui.QFileDialog, "getOpenFileName",
+                              staticmethod(lambda *a, **k: ("/tmp/in.stdf", ""))):
+                window.open_parsing_diagnosis_ascii()
+            task = window.threaded_diagnosis_parser
+            task.output_path = "/tmp/in.stdf_diag_log.csv"
+            task.notify_done.emit("in.stdf_diag_log.csv created!")
+            task.finished.emit()
+            assert window.last_output_path == "/tmp/in.stdf_diag_log.csv"
+            assert window.open_output_folder_button.isEnabled()
+        finally:
+            gui.DiagParseThread = saved_cls
+
+        # PDF generation.
+        window.last_output_path = None
+        window.open_output_folder_button.setEnabled(False)
+        window.file_selected = True
+        window.file_path = "/tmp/in.stdf"
+        saved_select = window.select_test_menu.Selectlist
+        window.select_test_menu.Selectlist = lambda: ["1000 - VDD"]
+        saved_cls = gui.PdfWriterThread
+        gui.PdfWriterThread = _OutputFakeThread
+        try:
+            window.plot_list_of_tests()
+            task = window.threaded_task
+            assert isinstance(task, _OutputFakeThread)
+            task.output_path = "/tmp/in.stdf_results.pdf"
+            task.notify_done.emit("in.stdf_results.pdf written successfully!")
+            task.finished.emit()
+            assert window.last_output_path == "/tmp/in.stdf_results.pdf"
+            assert window.open_output_folder_button.isEnabled()
+        finally:
+            gui.PdfWriterThread = saved_cls
+            window.select_test_menu.Selectlist = saved_select
+    finally:
+        gui.QMessageBox.information = saved_information
+        window.file_selected = False
+        window.file_path = None
+        window.file_paths = []
+        window.df_csv = gui.pd.DataFrame()
+        window.test_info_list = []
+        window.list_of_test_numbers = []
+        window.list_of_test_numbers_string = []
+        window.tnumber_list = []
+        window.tname_list = []
+        window.sdr_parse = []
+        window.number_of_sites = None
+        window.last_output_path = None
+        window.open_output_folder_button.setEnabled(False)
+        window._update_dataset_info()
+
+
+def test_p4_group_by_file_and_pdf_toggle(app, window):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = os.path.join(tmpdir, "group_csv_log.csv")
+        write_synthetic_csv(csv_path)
+        assert window._load_csv_files([csv_path]) is True
+        window.df_csv["FILE_NAM"] = [
+            "fileA.stdf", "fileA.stdf", "fileB.stdf", "fileB.stdf"]
+        saved_select = window.select_test_menu.Selectlist
+        window.select_test_menu.Selectlist = lambda: ["1000 - VDD"]
+        window.limit_toggle.setChecked(False)
+        try:
+            window.group_toggle.setChecked(True)
+            window.plot_list_of_tests_on_one_figure()
+            app.processEvents()
+            ax = window._plot_dialogs[-1].canvases[0].figure.axes[0]
+            labels = [t.get_text() for t in ax.get_legend().get_texts()]
+            assert set(labels) == {"fileA.stdf - VDD", "fileB.stdf - VDD"}, \
+                labels
+            window._plot_dialogs[-1].close()
+            app.processEvents()
+            assert window._plot_dialogs == []
+
+            window.group_toggle.setChecked(False)
+            window.plot_list_of_tests_on_one_figure()
+            app.processEvents()
+            ax = window._plot_dialogs[-1].canvases[0].figure.axes[0]
+            labels = [t.get_text() for t in ax.get_legend().get_texts()]
+            assert set(labels) == {"0 - VDD", "1 - VDD"}, labels
+            window._plot_dialogs[-1].close()
+            app.processEvents()
+
+            # group_toggled=True without FILE_NAM falls back to sites.
+            window.group_toggle.setChecked(True)
+            original_df = window.df_csv
+            window.df_csv = original_df.drop(columns=["FILE_NAM"])
+            try:
+                window.plot_list_of_tests_on_one_figure()
+                app.processEvents()
+                ax = window._plot_dialogs[-1].canvases[0].figure.axes[0]
+                labels = [t.get_text() for t in ax.get_legend().get_texts()]
+                assert set(labels) == {"0 - VDD", "1 - VDD"}, labels
+                window._plot_dialogs[-1].close()
+                app.processEvents()
+            finally:
+                window.df_csv = original_df
+
+            # PDF generation also disables group_toggle while running.
+            window.file_selected = True
+            window.file_path = os.path.join(tmpdir, "group.stdf")
+            saved_pdf_cls = gui.PdfWriterThread
+            gui.PdfWriterThread = FakeThread
+            try:
+                window.group_toggle.setEnabled(True)
+                window.group_toggle.setChecked(True)
+                window.plot_list_of_tests()
+                assert not window.group_toggle.isEnabled(), \
+                    "group_toggle must be disabled while PDF runs"
+                task = window.threaded_task
+                task.notify_done.emit("done")
+                task.finished.emit()
+                assert window.group_toggle.isEnabled()
+            finally:
+                gui.PdfWriterThread = saved_pdf_cls
+        finally:
+            window.select_test_menu.Selectlist = saved_select
+            window.limit_toggle.setChecked(True)
+            window.group_toggle.setChecked(False)
+            for dialog in list(window._plot_dialogs):
+                dialog.close()
+            app.processEvents()
+            window.file_selected = False
+            window.file_path = None
+            window.file_paths = []
+            window.df_csv = gui.pd.DataFrame()
+            window.test_info_list = []
+            window.list_of_test_numbers = []
+            window.list_of_test_numbers_string = []
+            window.tnumber_list = []
+            window.tname_list = []
+            window.sdr_parse = []
+            window.number_of_sites = None
+            window.last_output_path = None
+            window._update_dataset_info()
+
+
+def test_p4_s2s_error_recovery(app, window):
+    saved_select = window.select_s2s_test_menu.Selectlist
+    window.select_s2s_test_menu.Selectlist = \
+        lambda: ["1000 - VDD - core", "1001 - IDD - core"]
+    window.select_s2s_test_menu.setEnabled(True)
+    window.generate_heatmap_button.setEnabled(True)
+    warnings = []
+    saved_warning = gui.QMessageBox.warning
+    gui.QMessageBox.warning = staticmethod(lambda *a, **k: warnings.append(a))
+    saved_level = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        window.make_s2s_correlation_heatmap(gui.pd.DataFrame())
+        app.processEvents()
+        assert window.select_s2s_test_menu.isEnabled()
+        assert window.generate_heatmap_button.isEnabled()
+        assert warnings, "s2s plotting failure should show a warning"
+        assert "failed" in window.status_text.text().lower(), \
+            window.status_text.text()
+        assert window._plot_dialogs == []
+    finally:
+        logging.disable(saved_level)
+        gui.QMessageBox.warning = saved_warning
+        window.select_s2s_test_menu.Selectlist = saved_select
+        window.select_s2s_test_menu.setEnabled(False)
+        window.generate_heatmap_button.setEnabled(False)
 
 
 def main():
@@ -1619,6 +2061,13 @@ def main():
     test_final_geometry_clamping(app, window)
     test_final_load_edge_cases(app, window)
     test_final_single_rec_no_output(app, window)
+
+    # P4 polish and residual boundary fixes
+    test_p4_visual_fixes(app, window)
+    test_p4_combo_filter_and_popup(app)
+    test_p4_output_tracking(app, window)
+    test_p4_group_by_file_and_pdf_toggle(app, window)
+    test_p4_s2s_error_recovery(app, window)
 
     window.close()
     app.quit()

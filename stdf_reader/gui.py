@@ -86,6 +86,10 @@ QLabel#datasetInfoLabel {
     color: #64748B;
     font-size: 12px;
 }
+QLabel#comboArrow {
+    background: transparent;
+    border: none;
+}
 QGroupBox {
     background: #FFFFFF;
     border: 1px solid #E2E8F0;
@@ -143,26 +147,8 @@ QPushButton#primaryButton:disabled {
 QCheckBox {
     color: #334155;
     spacing: 6px;
-    background: transparent;
     font-weight: 500;
-}
-QCheckBox::indicator {
-    width: 15px;
-    height: 15px;
-    border-radius: 3px;
-    border: 1px solid #CBD5E1;
-    background: #FFFFFF;
-}
-QCheckBox::indicator:hover {
-    border-color: #2563EB;
-}
-QCheckBox::indicator:checked {
-    background: #2563EB;
-    border: 1px solid #2563EB;
-}
-QCheckBox::indicator:disabled {
-    background: #F1F5F9;
-    border-color: #E2E8F0;
+    padding-right: 8px;
 }
 QLineEdit, QComboBox {
     background: #FFFFFF;
@@ -171,6 +157,16 @@ QLineEdit, QComboBox {
     border-radius: 6px;
     padding: 3px 8px;
     min-height: 18px;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
+    border: none;
+    background: transparent;
+}
+QComboBox::down-arrow {
+    image: none;
 }
 QLineEdit:focus, QComboBox:focus {
     border: 1px solid #2563EB;
@@ -185,6 +181,10 @@ QTabWidget::pane {
     border: 1px solid #E2E8F0;
     border-radius: 6px;
     top: -1px;
+}
+QTabWidget::tab-bar {
+    left: 0px;
+    alignment: left;
 }
 QTabBar::tab {
     background: #E2E8F0;
@@ -204,15 +204,16 @@ QTabBar::tab:hover:!selected {
     background: #CBD5E1;
 }
 QProgressBar {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
+    background: #E2E8F0;
+    border: none;
     border-radius: 6px;
-    color: #334155;
+    color: #0F172A;
     font-size: 11px;
+    font-weight: 600;
     text-align: center;
 }
 QProgressBar::chunk {
-    background: #2563EB;
+    background: #60A5FA;
     border-radius: 5px;
 }
 QSizeGrip {
@@ -220,6 +221,28 @@ QSizeGrip {
     border: none;
 }
 """
+
+
+class StyledComboBox(QComboBox):
+    """Rounded combo box with a painted chevron overlay for the drop-down."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._arrow_label = QLabel(self)
+        self._arrow_label.setObjectName('comboArrow')
+        self._arrow_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._arrow_label.setPixmap(
+            qta.icon('mdi.chevron-down', color='#64748B').pixmap(14, 14))
+        self._arrow_label.setFixedSize(16, 16)
+        self._arrow_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._arrow_label.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrow_label.move(self.width() - 20,
+                               (self.height() - 16) // 2)
+        self._arrow_label.raise_()
 
 
 class TitleBar(QWidget):
@@ -397,7 +420,7 @@ class Application(QMainWindow):  # QWidget):
 
         # Button to parse to .csv
         self.stdf_upload_button = QPushButton(
-            qta.icon('fa5s.file-csv', color=ICON_CONVERT, color_active=ICON_CONVERT_ACTIVE),
+            qta.icon('fa5s.file-csv', color='#FFFFFF', color_active='#EFF6FF'),
             'Parse STD/STDF to .csv log')
         self.stdf_upload_button.setObjectName('primaryButton')
         self.stdf_upload_button.setToolTip(
@@ -406,7 +429,7 @@ class Application(QMainWindow):  # QWidget):
 
         # Button to upload the .txt file to work with
         self.txt_upload_button = QPushButton(
-            qta.icon('fa5s.file-upload', color=ICON_ANALYZE, color_active=ICON_ANALYZE_ACTIVE),
+            qta.icon('fa5s.file-upload', color='#FFFFFF', color_active='#EFF6FF'),
             'Upload parsed .csv file')
         self.txt_upload_button.setObjectName('primaryButton')
         self.txt_upload_button.setToolTip(
@@ -517,7 +540,7 @@ class Application(QMainWindow):  # QWidget):
         self.stdf_upload_button_xlsx.clicked.connect(self.open_parsing_dialog_xlsx)
 
         # Selects STDF record to extract
-        self.select_stdf_rec_menu = QComboBox()
+        self.select_stdf_rec_menu = StyledComboBox()
         self.select_stdf_rec_menu.setToolTip('Select the single record to extract')
         self.select_stdf_rec_menu.addItems(['DTR', 'GDR', 'TSR', 'GDR_ZIP', 'MIR'])
         self.rec_name = 'DTR'
@@ -785,6 +808,11 @@ class Application(QMainWindow):  # QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         status_layout.addWidget(self.status_text, 1)
         self.progress_bar.setTextVisible(True)
+        self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFormat('%p%')
+        self.progress_bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.progress_bar.setFixedWidth(180)
         self.progress_bar.setFixedHeight(18)
         status_layout.addWidget(
@@ -876,9 +904,16 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.update()
         self._remember_last_dir(path)
         self.progress_bar.setMaximum(0)
-        self.threaded_xlsx_parser = XlsxParseThread(path)
-        self.threaded_xlsx_parser.notify_status_text.connect(self.on_update_text)
-        self._start_task(self.threaded_xlsx_parser, [self.stdf_upload_button_xlsx])
+        thread = XlsxParseThread(path)
+        self.threaded_xlsx_parser = thread
+        thread.notify_status_text.connect(self.on_update_text)
+
+        def _done(_message):
+            if thread.output_path:
+                self._remember_output(thread.output_path)
+
+        self._start_task(
+            thread, [self.stdf_upload_button_xlsx], on_done=_done)
 
     def open_parsing_single_rec(self):
         self.progress_bar.setMinimum(0)
@@ -898,9 +933,16 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.update()
         self._remember_last_dir(path)
         self.progress_bar.setMaximum(0)
-        self.threaded_single_rec_parser = SingleRecParseThread(path, rec_name)
-        self.threaded_single_rec_parser.notify_status_text.connect(self.on_update_text)
-        self._start_task(self.threaded_single_rec_parser, [self.stdf_upload_button_single_rec])
+        thread = SingleRecParseThread(path, rec_name)
+        self.threaded_single_rec_parser = thread
+        thread.notify_status_text.connect(self.on_update_text)
+
+        def _done(_message):
+            if thread.output_path:
+                self._remember_output(thread.output_path)
+
+        self._start_task(
+            thread, [self.stdf_upload_button_single_rec], on_done=_done)
 
     # Convert STDF V4 2007.1 to Mentor like log
     def open_parsing_diagnosis_ascii(self):
@@ -919,9 +961,16 @@ class Application(QMainWindow):  # QWidget):
         self.status_text.update()
         self._remember_last_dir(path)
         self.progress_bar.setMaximum(0)
-        self.threaded_diagnosis_parser = DiagParseThread(path)
-        self.threaded_diagnosis_parser.notify_status_text.connect(self.on_update_text)
-        self._start_task(self.threaded_diagnosis_parser, [self.convert_SDTFV42007_to_ASCII])
+        thread = DiagParseThread(path)
+        self.threaded_diagnosis_parser = thread
+        thread.notify_status_text.connect(self.on_update_text)
+
+        def _done(_message):
+            if thread.output_path:
+                self._remember_output(thread.output_path)
+
+        self._start_task(
+            thread, [self.convert_SDTFV42007_to_ASCII], on_done=_done)
 
     def _start_task(self, thread, disable_widgets, show_complete_popup=True, on_done=None):
         """Start a worker thread with uniform progress, error, and cleanup handling."""
@@ -1241,12 +1290,18 @@ class Application(QMainWindow):  # QWidget):
         self.progress_bar.setMaximum(100)
         self.progress_bar.setValue(0)
         self.status_text.setText('Parsing to .csv file, please wait...')
-        self.threaded_csv_parser = CsvParseThread(
+        thread = CsvParseThread(
             paths, self.ignore_TNUM_toggled, self.output_one_file_toggled,
             self.ignore_chnum_toggled)
-        self.threaded_csv_parser.notify_progress_bar.connect(self.on_progress)
-        self.threaded_csv_parser.notify_status_text.connect(self.on_update_text)
-        self._start_task(self.threaded_csv_parser, [self.stdf_upload_button])
+        self.threaded_csv_parser = thread
+        thread.notify_progress_bar.connect(self.on_progress)
+        thread.notify_status_text.connect(self.on_update_text)
+
+        def _done(_message):
+            if thread.output_path:
+                self._remember_output(thread.output_path)
+
+        self._start_task(thread, [self.stdf_upload_button], on_done=_done)
 
     def _handle_dropped_paths(self, paths):
         paths = [p for p in paths if p]
@@ -1315,11 +1370,7 @@ class Application(QMainWindow):  # QWidget):
         unsupported = False
         lower_path = self.file_path.lower()
 
-        if lower_path.endswith(".txt"):
-            pass
-        elif lower_path.endswith(".std"):
-            pass
-        elif lower_path.endswith(".csv"):
+        if lower_path.endswith(".csv"):
             loaded = self.process_csv_file()
         else:
             loaded = False
@@ -1354,7 +1405,7 @@ class Application(QMainWindow):  # QWidget):
                     self.select_s2s_test_menu, self.generate_heatmap_button,
                     self.select_test_for_subcsv_menu, self.extract_subcsv):
                 widget.setEnabled(False)
-            self.selected_site_line_edit.setEnabled(False)
+            self.selected_site_line_edit.setEnabled(self.cherry_pick_toggled)
             self.last_output_path = None
             self.open_output_folder_button.setEnabled(False)
             self._update_dataset_info()
@@ -1522,61 +1573,69 @@ class Application(QMainWindow):  # QWidget):
 
         self.select_s2s_test_menu.setEnabled(False)
         self.generate_heatmap_button.setEnabled(False)
-        s2s_test_list = [x.split(' - ', 1)[1] for x in self.selected_s2s_tests]
-        df = correlation_df.iloc[:, 2:-2]
-        df = df.loc[s2s_test_list]
-        corr_data = df.corr()
+        try:
+            s2s_test_list = [x.split(' - ', 1)[1] for x in self.selected_s2s_tests]
+            df = correlation_df.iloc[:, 2:-2]
+            df = df.loc[s2s_test_list]
+            corr_data = df.corr()
 
-        # Plot the heatmap of corr
-        fig_corr = Figure(figsize=(8, 6))
-        ax = fig_corr.add_subplot(111)
-        ax.set_yticks(range(len(corr_data.columns)))
-        ax.set_yticklabels(corr_data.columns)
-        ax.set_xticks(range(len(corr_data.columns)))
-        ax.set_xticklabels(corr_data.columns, rotation='vertical')
+            # Plot the heatmap of corr
+            fig_corr = Figure(figsize=(8, 6))
+            ax = fig_corr.add_subplot(111)
+            ax.set_yticks(range(len(corr_data.columns)))
+            ax.set_yticklabels(corr_data.columns)
+            ax.set_xticks(range(len(corr_data.columns)))
+            ax.set_xticklabels(corr_data.columns, rotation='vertical')
 
-        im = ax.imshow(corr_data, cmap='RdYlGn')
-        fig_corr.colorbar(im, ax=ax)
-        # annotate heatmap
-        valfmt = matplotlib.ticker.StrMethodFormatter("{x:.2f}")
-        for i in range(corr_data.shape[0]):
-            for j in range(corr_data.shape[1]):
-                ax.text(j, i, valfmt(corr_data.iloc[i, j]),
-                        va='center', ha='center')
-        ax.set_title('Correlogram of Each Site')
+            im = ax.imshow(corr_data, cmap='RdYlGn')
+            fig_corr.colorbar(im, ax=ax)
+            # annotate heatmap
+            valfmt = matplotlib.ticker.StrMethodFormatter("{x:.2f}")
+            for i in range(corr_data.shape[0]):
+                for j in range(corr_data.shape[1]):
+                    ax.text(j, i, valfmt(corr_data.iloc[i, j]),
+                            va='center', ha='center')
+            ax.set_title('Correlogram of Each Site')
 
-        # Plot the trending of each site
-        fig_trend = Figure(figsize=(8, 6))
-        ax_3d = fig_trend.add_subplot(111, projection='3d')
-        ax_3d.set_xlabel("Test Index")
-        ax_3d.set_xticks(range(len(df.index.to_list())))
-        ax_3d.set_ylabel("Site")
-        ax_3d.set_yticks(range(len(df.columns)))
-        ax_3d.set_yticklabels(df.columns)
-        ax_3d.set_zlabel("Data Value")
-        site_num = np.linspace(0, len(df.columns) - 1, len(df.columns))
-        row, col = df.shape
-        test_index = np.linspace(0, row - 1, row)
-        X, Z = np.meshgrid(test_index, site_num)
-        for i in range(col):
-            Y = df.iloc[:, i].to_list()
-            ax_3d.plot(xs=X[i], ys=Y, zs=Z[i], zdir='y', label="test")
-        tmpList = [str(i) + ":" + v for i, v in enumerate(df.index.to_list())]
-        textstr = '\n'.join(tmpList)
-        props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
-        ax_3d.text2D(0.05, 0.95, textstr, transform=ax_3d.transAxes, fontsize=10,
-                     verticalalignment='top', bbox=props)
-        ax_3d.set_title('Trending of Each Site')
-        # Adjust the 3D axes scale
-        ax_3d.get_proj = lambda: np.dot(
-            Axes3D.get_proj(ax_3d), np.diag([1.2, 1, 1, 1]))
+            # Plot the trending of each site
+            fig_trend = Figure(figsize=(8, 6))
+            ax_3d = fig_trend.add_subplot(111, projection='3d')
+            ax_3d.set_xlabel("Test Index")
+            ax_3d.set_xticks(range(len(df.index.to_list())))
+            ax_3d.set_ylabel("Site")
+            ax_3d.set_yticks(range(len(df.columns)))
+            ax_3d.set_yticklabels(df.columns)
+            ax_3d.set_zlabel("Data Value")
+            site_num = np.linspace(0, len(df.columns) - 1, len(df.columns))
+            row, col = df.shape
+            test_index = np.linspace(0, row - 1, row)
+            X, Z = np.meshgrid(test_index, site_num)
+            for i in range(col):
+                Y = df.iloc[:, i].to_list()
+                ax_3d.plot(xs=X[i], ys=Y, zs=Z[i], zdir='y', label="test")
+            tmpList = [str(i) + ":" + v for i, v in enumerate(df.index.to_list())]
+            textstr = '\n'.join(tmpList)
+            props = dict(boxstyle='round', facecolor='wheat', alpha=0.5)
+            ax_3d.text2D(0.05, 0.95, textstr, transform=ax_3d.transAxes, fontsize=10,
+                         verticalalignment='top', bbox=props)
+            ax_3d.set_title('Trending of Each Site')
+            # Adjust the 3D axes scale
+            ax_3d.get_proj = lambda: np.dot(
+                Axes3D.get_proj(ax_3d), np.diag([1.2, 1, 1, 1]))
 
-        self._show_plot_dialog([
-            ('2D Correlogram', fig_corr),
-            ('3D Site Trending', fig_trend),
-        ])
-        self.select_s2s_test_menu.setEnabled(True)
-        self.generate_heatmap_button.setEnabled(True)
+            self._show_plot_dialog([
+                ('2D Correlogram', fig_corr),
+                ('3D Site Trending', fig_trend),
+            ])
+        except Exception as exc:
+            logging.exception("Site-to-site heatmap generation failed")
+            message = 'Failed to generate Site2Site heatmap: ' + str(exc)
+            self.status_text.setText(message)
+            QMessageBox.warning(
+                self, 'Warning', message, QMessageBox.StandardButton.Ok)
+        finally:
+            self.select_s2s_test_menu.setEnabled(True)
+            self.generate_heatmap_button.setEnabled(True)
 
     def make_subcsv_for_chosen_tests(self):
         sub_csv_name = str(_output_stem(self.file_path) + "_extract_tests.csv")
@@ -1640,19 +1699,27 @@ class Application(QMainWindow):  # QWidget):
                     QMessageBox.StandardButton.Ok)
                 return
 
-            self.threaded_task = PdfWriterThread(file_path=self.file_path, all_data=self.df_csv,
-                                                 ptr_data=self.test_info_list,
-                                                 number_of_sites=self.number_of_sites,
-                                                 selected_tests=self.selected_tests, limits_toggled=self.limits_toggled,
-                                                 list_of_test_numbers=self.list_of_test_numbers,
-                                                 site_list=self.sdr_parse, group_by_file=self.group_toggled)
+            thread = PdfWriterThread(file_path=self.file_path, all_data=self.df_csv,
+                                     ptr_data=self.test_info_list,
+                                     number_of_sites=self.number_of_sites,
+                                     selected_tests=self.selected_tests,
+                                     limits_toggled=self.limits_toggled,
+                                     list_of_test_numbers=self.list_of_test_numbers,
+                                     site_list=self.sdr_parse,
+                                     group_by_file=self.group_toggled)
+            self.threaded_task = thread
+            thread.notify_progress_bar.connect(self.on_progress)
+            thread.notify_status_text.connect(self.on_update_text)
 
-            self.threaded_task.notify_progress_bar.connect(self.on_progress)
-            self.threaded_task.notify_status_text.connect(self.on_update_text)
+            def _done(_message):
+                if thread.output_path:
+                    self._remember_output(thread.output_path)
+
             self._start_task(
-                self.threaded_task,
-                [self.generate_pdf_button, self.select_test_menu, self.limit_toggle],
-                show_complete_popup=False)
+                thread,
+                [self.generate_pdf_button, self.select_test_menu,
+                 self.limit_toggle, self.group_toggle],
+                show_complete_popup=False, on_done=_done)
         else:
             self.status_text.setText('Please select a file')
 
@@ -1662,9 +1729,18 @@ class Application(QMainWindow):  # QWidget):
             self.status_text.setText('Please select at least one test!')
             return
 
-        site_test_data_dic = {}
-        for site in self.sdr_parse:
-            site_test_data_dic[str(site)] = self.df_csv[self.df_csv.SITE_NUM == site]
+        if self.group_toggled and 'FILE_NAM' in self.df_csv.columns:
+            group_labels = self.df_csv['FILE_NAM'].unique()
+            group_data_dic = {
+                str(label): self.df_csv[self.df_csv.FILE_NAM == label]
+                for label in group_labels
+            }
+        else:
+            group_labels = self.sdr_parse
+            group_data_dic = {
+                str(site): self.df_csv[self.df_csv.SITE_NUM == site]
+                for site in self.sdr_parse
+            }
 
         selected_test_tuples = []
         selected_units = []
@@ -1691,12 +1767,13 @@ class Application(QMainWindow):  # QWidget):
             test_unit = selected_units[test_index]
             test_label = test_tuple[1] if len(test_tuple) > 1 else selected_test
             unit_suffix = ' [' + test_unit + ']' if mixed_units and test_unit else ''
-            for site_index, site in enumerate(self.sdr_parse):
-                site_test_data = site_test_data_dic[str(site)][selected_test].to_numpy('float64')
-                values = site_test_data[~np.isnan(site_test_data)].tolist()
-                label = str(site) + ' - ' + test_label + unit_suffix
+            for group_index, group_label in enumerate(group_labels):
+                group_data = group_data_dic[str(group_label)]
+                values_series = group_data[selected_test].to_numpy('float64')
+                values = values_series[~np.isnan(values_series)].tolist()
+                label = str(group_label) + ' - ' + test_label + unit_suffix
                 ax.plot(range(len(values)), values,
-                        marker=marker_list[site_index % len(marker_list)],
+                        marker=marker_list[group_index % len(marker_list)],
                         alpha=0.6, label=label)
 
             if self.limits_toggled and len(self.selected_tests) == 1:
@@ -1750,6 +1827,8 @@ class _ComboFilterProxyModel(QSortFilterProxyModel):
     def filterAcceptsRow(self, source_row, source_parent):
         if not self._filter_text:
             return True
+        if source_row == 0:
+            return False
         index = self.sourceModel().index(source_row, 0, source_parent)
         value = str(index.data(Qt.ItemDataRole.DisplayRole) or '')
         if self._filter_regex is not None:
@@ -1774,7 +1853,7 @@ class _ComboItemDelegate(QStyledItemDelegate):
         return super().editorEvent(event, model, option, index)
 
 
-class ComboCheckBox(QComboBox):
+class ComboCheckBox(StyledComboBox):
     """Searchable multi-select combo box backed by a persistent item model."""
 
     popupAboutToBeShown = Signal()
@@ -1784,6 +1863,8 @@ class ComboCheckBox(QComboBox):
         self.items = ['ALL DATA']
         self.Selectedrow_num = 0
         self._updating = False
+        self._popup_hiding = False
+        self._last_auto_hide_time = 0.0
 
         self._model = QStandardItemModel(self)
         self._proxy = _ComboFilterProxyModel(self)
@@ -1794,6 +1875,7 @@ class ComboCheckBox(QComboBox):
         self.qLineEdit.setReadOnly(True)
         self.setEditable(True)
         self.setLineEdit(self.qLineEdit)
+        self._arrow_label.raise_()
 
         self._build_popup()
         self._model.itemChanged.connect(self._on_item_changed)
@@ -1859,15 +1941,18 @@ QListView::item:selected {
         popup.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if (watched is self._popup
-                and event.type() == QEvent.Type.KeyPress
-                and event.key() == Qt.Key.Key_Escape):
-            self.hidePopup()
-            return True
+        if watched is self._popup:
+            if (event.type() == QEvent.Type.KeyPress
+                    and event.key() == Qt.Key.Key_Escape):
+                self.hidePopup()
+                return True
+            if (event.type() == QEvent.Type.Hide
+                    and not self._popup_hiding):
+                self._last_auto_hide_time = time.monotonic()
         return super().eventFilter(watched, event)
 
     def loadItems(self, items):
-        self._popup.hide()
+        self.hidePopup()
         self.items = ['ALL DATA'] + list(items or [])
         self._updating = True
         try:
@@ -1982,9 +2067,14 @@ QListView::item:selected {
         self._update_display()
 
     def showPopup(self):
+        now = time.monotonic()
+        if now - self._last_auto_hide_time < 0.15:
+            self._last_auto_hide_time = 0.0
+            return
         if self._popup.isVisible():
             self.hidePopup()
             return
+        self._last_auto_hide_time = 0.0
         self.popupAboutToBeShown.emit()
         self.search_line_edit.clear()
         self._apply_filter('')
@@ -2009,7 +2099,11 @@ QListView::item:selected {
 
     def hidePopup(self):
         if self._popup.isVisible():
-            self._popup.hide()
+            self._popup_hiding = True
+            try:
+                self._popup.hide()
+            finally:
+                self._popup_hiding = False
 
     def Selectlist(self):
         selected = self._selected_items()
