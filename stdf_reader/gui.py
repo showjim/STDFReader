@@ -8,14 +8,16 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView, QMainWindow,
     QMessageBox, QProgressBar, QPushButton, QSizeGrip, QSizePolicy,
-    QStyledItemDelegate, QTabWidget, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 from PySide6.QtGui import (
-    QDesktopServices, QIcon, QPixmap, QStandardItem, QStandardItemModel,
+    QColor, QDesktopServices, QFontMetrics, QIcon, QPainter, QPen, QPixmap,
+    QStandardItem, QStandardItemModel,
 )
 from PySide6.QtCore import (
-    QEvent, QPoint, QSettings, QSortFilterProxyModel, Qt, QTimer, QUrl,
-    Signal,
+    QEvent, QPoint, QPointF, QRectF, QSettings, QSortFilterProxyModel, Qt,
+    QTimer, QUrl, Signal,
 )
 
 from abc import ABC
@@ -1837,7 +1839,100 @@ class _ComboFilterProxyModel(QSortFilterProxyModel):
 
 
 class _ComboItemDelegate(QStyledItemDelegate):
-    """Toggle a checkable item when anywhere in its row is clicked."""
+    """Toggle a checkable item when anywhere in its row is clicked.
+
+    The check indicator is painted manually instead of using the native
+    ``PE_IndicatorItemViewItemCheck`` primitive: under QWindows11Style the
+    popup's white QListView background bleeds into the native indicator,
+    making its checked/partial fill white and hiding the white checkmark.
+    """
+
+    _CHECK_SIZE = 15.0
+    _CHECK_RADIUS = 3.5
+    _BLUE = QColor('#2563EB')
+    _BORDER = QColor('#94A3B8')
+    _TEXT = QColor('#0F172A')
+    _WHITE = QColor('#FFFFFF')
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            # Keep row selection (#EFF6FF) and hover backgrounds from the
+            # stylesheet/active style.
+            style.drawPrimitive(
+                QStyle.PrimitiveElement.PE_PanelItemViewItem,
+                opt, painter, widget)
+
+            check_rect = style.subElementRect(
+                QStyle.SubElement.SE_ItemViewItemCheckIndicator,
+                opt, widget)
+            text_rect = style.subElementRect(
+                QStyle.SubElement.SE_ItemViewItemText, opt, widget)
+            # Match QCommonStyle's horizontal text inset.
+            text_margin = style.pixelMetric(
+                QStyle.PixelMetric.PM_FocusFrameHMargin, None, widget) + 1
+            text_rect = text_rect.adjusted(
+                text_margin, 0, -text_margin, 0)
+
+            self._paint_text(painter, opt, text_rect)
+            if (opt.features
+                    & QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator):
+                self._paint_check_indicator(painter, opt.checkState, check_rect)
+        finally:
+            painter.restore()
+
+    def _paint_text(self, painter, opt, text_rect):
+        if not opt.text or text_rect.width() <= 0:
+            return
+        text = QFontMetrics(opt.font).elidedText(
+            opt.text, opt.textElideMode, text_rect.width())
+        painter.setFont(opt.font)
+        painter.setPen(self._TEXT)
+        painter.drawText(
+            text_rect,
+            int(opt.displayAlignment | Qt.AlignmentFlag.AlignVCenter),
+            text)
+
+    def _paint_check_indicator(self, painter, state, check_rect):
+        size = self._CHECK_SIZE
+        center = QRectF(check_rect).center()
+        box = QRectF(center.x() - size / 2, center.y() - size / 2, size, size)
+
+        border_pen = QPen(
+            self._BORDER if state == Qt.CheckState.Unchecked else self._BLUE,
+            1.2)
+        border_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(border_pen)
+        painter.setBrush(
+            self._WHITE if state == Qt.CheckState.Unchecked else self._BLUE)
+        painter.drawRoundedRect(box, self._CHECK_RADIUS, self._CHECK_RADIUS)
+
+        if state == Qt.CheckState.Unchecked:
+            return
+
+        glyph_pen = QPen(self._WHITE, 1.8)
+        glyph_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        glyph_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(glyph_pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        left, top = box.left(), box.top()
+        if state == Qt.CheckState.PartiallyChecked:
+            mid_y = top + size / 2
+            painter.drawLine(QPointF(left + 4.5, mid_y),
+                             QPointF(left + 10.5, mid_y))
+        else:
+            painter.drawPolyline([
+                QPointF(left + 3.5, top + 7.8),
+                QPointF(left + 6.4, top + 10.6),
+                QPointF(left + 11.4, top + 5.0),
+            ])
 
     def editorEvent(self, event, model, option, index):
         if (event.type() == QEvent.Type.MouseButtonRelease
@@ -1900,6 +1995,9 @@ QListView {
 }
 QListView::item {
     padding: 3px 6px;
+}
+QListView::item:hover:!selected {
+    background: #F5F5F5;
 }
 QListView::item:selected {
     background: #EFF6FF;

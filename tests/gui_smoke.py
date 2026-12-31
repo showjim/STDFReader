@@ -14,8 +14,10 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import Qt, QSize, QUrl, QMimeData, QPoint
+from PySide6.QtCore import Qt, QSize, QRect, QUrl, QMimeData, QPoint
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
 from stdf_reader import Threads, gui
 
@@ -39,6 +41,12 @@ def patched_attr(obj, name, value):
         yield
     finally:
         setattr(obj, name, saved)
+
+
+def same_path(left, right):
+    """Compare filesystem paths independent of separator style/case."""
+    return (os.path.normcase(os.path.normpath(os.path.abspath(left)))
+            == os.path.normcase(os.path.normpath(os.path.abspath(right))))
 
 
 class FakeSignal:
@@ -809,10 +817,11 @@ def test_p1_drag_drop_and_dataset_info(app, window):
             lambda url: opened.append(url))
         try:
             window._open_output_folder()
-            assert opened and opened[-1].toLocalFile() == tmpdir, opened
+            assert opened and same_path(opened[-1].toLocalFile(), tmpdir), opened
             window.last_output_path = os.path.join(tmpdir, "out", "report.xlsx")
             window._open_output_folder()
-            assert opened[-1].toLocalFile() == os.path.join(tmpdir, "out"), opened
+            assert same_path(
+                opened[-1].toLocalFile(), os.path.join(tmpdir, "out")), opened
         finally:
             gui.QDesktopServices.openUrl = saved_open
             window.last_output_path = None
@@ -1578,17 +1587,65 @@ def test_p4_visual_fixes(app, window):
     assert "padding-right: 8px" in gui.APP_QSS
     window.tabs.setCurrentIndex(0)
     window.limit_toggle.setEnabled(True)
+    # QWindows11Style animates the check glyph; let both states settle before
+    # grabbing so the result does not depend on timing or initial state.
     window.limit_toggle.setChecked(True)
+    QTest.qWait(200)
     app.processEvents()
     checkbox_image = window.limit_toggle.grab().toImage()
-    dark_neutral = 0
-    for y in range(checkbox_image.height()):
-        for x in range(min(20, checkbox_image.width())):
-            color = checkbox_image.pixelColor(x, y)
-            channels = (color.red(), color.green(), color.blue())
-            if max(channels) - min(channels) <= 40 and sum(channels) / 3 <= 150:
-                dark_neutral += 1
-    assert dark_neutral > 2, "checked checkbox should draw a native checkmark"
+    window.limit_toggle.setChecked(False)
+    QTest.qWait(200)
+    app.processEvents()
+    unchecked_checkbox_image = window.limit_toggle.grab().toImage()
+    window.limit_toggle.setChecked(True)
+    app.processEvents()
+
+    def _checkbox_metrics(image):
+        dark_neutral = 0
+        fill_pixels = []
+        for y in range(image.height()):
+            for x in range(min(20, image.width())):
+                color = image.pixelColor(x, y)
+                r, g, b = color.red(), color.green(), color.blue()
+                channels = (r, g, b)
+                if max(channels) - min(channels) >= 60:
+                    fill_pixels.append((x, y, channels))
+                elif (max(channels) - min(channels) <= 40
+                      and sum(channels) / 3 <= 150):
+                    dark_neutral += 1
+        if not fill_pixels:
+            return dark_neutral, 0, 0
+        xs = [x for x, _, _ in fill_pixels]
+        ys = [y for _, y, _ in fill_pixels]
+        counts = {}
+        for _, _, rgb in fill_pixels:
+            counts[rgb] = counts.get(rgb, 0) + 1
+        fill = max(counts, key=counts.get)
+        # The checkmark is the contrasting glyph inside the filled box, away
+        # from the rounded border.
+        glyph = 0
+        for y in range(min(ys) + 2, max(ys) - 1):
+            for x in range(min(xs) + 2, max(xs) - 1):
+                color = image.pixelColor(x, y)
+                rgb = (color.red(), color.green(), color.blue())
+                if sum(abs(a - b) for a, b in zip(rgb, fill)) > 45:
+                    glyph += 1
+        return dark_neutral, len(fill_pixels), glyph
+
+    checked_neutral, checked_fill, checked_glyph = _checkbox_metrics(
+        checkbox_image)
+    unchecked_neutral, _, _ = _checkbox_metrics(unchecked_checkbox_image)
+    if checked_fill >= 40:
+        # Windows 10/11 fill the checked box with the accent color and draw a
+        # contrasting checkmark inside it (dark on Win11, light on Vista).
+        assert checked_glyph > 2, (
+            "checked checkbox should draw a native checkmark",
+            checked_neutral, checked_fill, checked_glyph)
+    else:
+        # Fusion paints a dark neutral checkmark on a white box.
+        assert checked_neutral > unchecked_neutral + 2, (
+            "checked checkbox should draw a native checkmark",
+            checked_neutral, unchecked_neutral)
     gap = (window.ignore_chnum_toggle.geometry().left()
            - window.ignore_TNUM_toggle.geometry().right() - 1)
     assert gap >= 8, gap
@@ -1662,6 +1719,160 @@ def test_p4_combo_filter_and_popup(app):
         "programmatic hidePopup must not suppress the next showPopup"
     combo.hidePopup()
     assert not combo._popup.isVisible()
+
+
+def test_p5_combo_check_indicator_pixels(app):
+    """Checked/partial indicators must paint blue fill + white glyph.
+
+    Regression for QWindows11Style + QSS: with ``QListView { background:
+    #FFFFFF }`` the native check indicator fill turned white, making the
+    white checkmark invisible.
+    """
+    combo = gui.ComboCheckBox()
+    combo.loadItems(["ALPHA", "BETA", "GAMMA"])
+    # ALPHA checked => ALL DATA becomes PartiallyChecked.
+    combo._model.item(1).setCheckState(Qt.CheckState.Checked)
+    assert combo._model.item(0).checkState() == Qt.CheckState.PartiallyChecked
+    combo.showPopup()
+    app.processEvents()
+    QTest.qWait(150)
+    view = combo._list_view
+    view.setCurrentIndex(combo._proxy.index(2, 0))  # selects the unchecked row
+    app.processEvents()
+    QTest.qWait(80)
+    app.processEvents()
+    try:
+        popup = combo._popup
+        image = popup.grab().toImage()
+        dpr = image.devicePixelRatio() or 1.0
+
+        def _check_region(row):
+            index = combo._proxy.index(row, 0)
+            opt = QStyleOptionViewItem()
+            opt.rect = view.visualRect(index)
+            view.itemDelegate().initStyleOption(opt, index)
+            check_rect = view.style().subElementRect(
+                QStyle.SubElement.SE_ItemViewItemCheckIndicator, opt, view)
+            origin = view.viewport().mapTo(popup, check_rect.topLeft())
+            # Pad one logical pixel so the 15x15 painted box is fully
+            # covered even when the style reports a 14x14 sub-element rect.
+            x0 = max(0, int(round((origin.x() - 1) * dpr)))
+            y0 = max(0, int(round((origin.y() - 1) * dpr)))
+            x1 = min(image.width(),
+                     int(round((origin.x() + check_rect.width() + 1) * dpr)))
+            y1 = min(image.height(),
+                     int(round((origin.y() + check_rect.height() + 1) * dpr)))
+            return [(x, y, image.pixelColor(x, y))
+                    for y in range(y0, y1) for x in range(x0, x1)]
+
+        def _is_blue(color):
+            return (color.blue() >= 200 and color.red() <= 110
+                    and 40 <= color.green() <= 160)
+
+        def _is_white(color):
+            return (color.red() >= 235 and color.green() >= 235
+                    and color.blue() >= 235)
+
+        def _glyph_pixels(label, pixels):
+            blue = [(x, y) for x, y, color in pixels if _is_blue(color)]
+            assert len(blue) >= 20, (
+                f"{label} indicator has no #2563EB fill "
+                f"({len(blue)} blue pixels)")
+            xs = [x for x, _ in blue]
+            ys = [y for _, y in blue]
+            margin = max(2, int(round(2 * dpr)))
+            white = [(x, y) for x, y, color in pixels
+                     if min(xs) + margin <= x <= max(xs) - margin
+                     and min(ys) + margin <= y <= max(ys) - margin
+                     and _is_white(color)]
+            assert len(white) >= 4, (
+                f"{label} indicator is missing its white glyph "
+                f"({len(white)} white pixels inside the blue fill)")
+            return white
+
+        partial_pixels = _check_region(0)
+        checked_pixels = _check_region(1)
+        unchecked_pixels = _check_region(2)
+
+        partial_glyph = _glyph_pixels("PartiallyChecked", partial_pixels)
+        checked_glyph = _glyph_pixels("Checked", checked_pixels)
+
+        # PartiallyChecked draws a horizontal dash; Checked draws a check
+        # mark that spans the upper and lower halves of the box.
+        dash_height = (max(y for _, y in partial_glyph)
+                       - min(y for _, y in partial_glyph))
+        dash_width = (max(x for x, _ in partial_glyph)
+                      - min(x for x, _ in partial_glyph))
+        assert dash_width >= 3 * dpr, (dash_width, partial_glyph)
+        assert dash_height <= 3 * dpr, (dash_height, partial_glyph)
+        check_height = (max(y for _, y in checked_glyph)
+                        - min(y for _, y in checked_glyph))
+        assert check_height >= 3 * dpr, (check_height, checked_glyph)
+
+        # Unchecked keeps an opaque white fill with a gray outline and no blue
+        # fill. Row 2 is selected (#EFF6FF), so a transparent fill fails here.
+        assert not any(_is_blue(color) for _, _, color in unchecked_pixels), \
+            "Unchecked indicator must not have a blue fill"
+        gray_outline = 0
+        for _, _, color in unchecked_pixels:
+            if (abs(color.red() - 148) <= 30
+                    and abs(color.green() - 163) <= 30
+                    and abs(color.blue() - 184) <= 30):
+                gray_outline += 1
+        assert gray_outline >= 8, (
+            f"Unchecked indicator lost its #94A3B8 outline "
+            f"({gray_outline} pixels)")
+        white_fill = sum(
+            1 for _, _, color in unchecked_pixels
+            if (color.red() >= 250 and color.green() >= 250
+                and color.blue() >= 250))
+        assert white_fill >= 20, (
+            f"Unchecked indicator lost its #FFFFFF fill "
+            f"({white_fill} pure white pixels)")
+
+        # Row selection background (#EFF6FF) must survive the custom paint.
+        row_rect = view.visualRect(combo._proxy.index(2, 0))
+        sample = view.viewport().mapTo(
+            popup, QPoint(row_rect.right() - 8, row_rect.center().y()))
+        selected = image.pixelColor(
+            int(round(sample.x() * dpr)), int(round(sample.y() * dpr)))
+        assert selected.name() == "#eff6ff", selected.name()
+
+        # Hover background is painted through PE_PanelItemViewItem, and
+        # selection still takes precedence over hover.
+        def _render_row_bg(state):
+            index = combo._proxy.index(2, 0)
+            rect = view.visualRect(index)
+            opt = QStyleOptionViewItem()
+            opt.rect = QRect(0, 0, rect.width(), rect.height())
+            opt.widget = view
+            opt.palette = view.palette()
+            opt.font = view.font()
+            opt.fontMetrics = view.fontMetrics()
+            opt.state = state
+            view.itemDelegate().initStyleOption(opt, index)
+            rendered = QImage(
+                QSize(opt.rect.width(), opt.rect.height()),
+                QImage.Format.Format_ARGB32)
+            rendered.fill(0xFFFFFFFF)
+            painter = QPainter(rendered)
+            try:
+                view.itemDelegate().paint(painter, opt, index)
+            finally:
+                painter.end()
+            return rendered.pixelColor(
+                opt.rect.width() - 12, opt.rect.center().y()).name()
+
+        enabled = QStyle.StateFlag.State_Enabled
+        hover_bg = _render_row_bg(
+            enabled | QStyle.StateFlag.State_MouseOver)
+        assert hover_bg == "#f5f5f5", hover_bg
+        selected_hover_bg = _render_row_bg(
+            enabled | QStyle.StateFlag.State_Selected
+            | QStyle.StateFlag.State_MouseOver)
+        assert selected_hover_bg == "#eff6ff", selected_hover_bg
+    finally:
+        combo.hidePopup()
 
 
 def test_p4_output_tracking(app, window):
@@ -2068,6 +2279,9 @@ def main():
     test_p4_output_tracking(app, window)
     test_p4_group_by_file_and_pdf_toggle(app, window)
     test_p4_s2s_error_recovery(app, window)
+
+    # P5: Windows 11 style + QSS checkbox indicator regression
+    test_p5_combo_check_indicator_pixels(app)
 
     window.close()
     app.quit()
