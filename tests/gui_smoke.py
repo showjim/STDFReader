@@ -2202,6 +2202,51 @@ def test_p4_s2s_error_recovery(app, window):
         window.generate_heatmap_button.setEnabled(False)
 
 
+def test_window_border_visibility(app, window):
+    # Light-theme boundary is a plain 1px border on the opaque central widget:
+    # no translucent top-level surface, no shadow margins or cached pixmap.
+    assert "border: 1px solid #94A3B8;" in gui.APP_QSS
+    assert 'QWidget#centralWidget[windowActive="false"]' in gui.APP_QSS
+    assert not window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    central = window.centralWidget()
+    app.processEvents()
+
+    def _render_border(active):
+        window._set_window_active_style(active)
+        app.processEvents()
+        img = QImage(central.size(), QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        central.render(img)
+        return img
+
+    active_img = _render_border(True)
+    inactive_img = _render_border(False)
+    w, h = central.width(), central.height()
+    active_border = (148, 163, 184, 255)
+    inactive_border = (203, 213, 225, 255)
+    inner = (248, 250, 252, 255)
+    for img, border in ((active_img, active_border),
+                        (inactive_img, inactive_border)):
+        assert img.pixelColor(0, h // 2).getRgb() == border
+        assert img.pixelColor(w - 1, h // 2).getRgb() == border
+        assert img.pixelColor(w // 2, 0).getRgb() == border
+        assert img.pixelColor(w // 2, h - 1).getRgb() == border
+        assert img.pixelColor(1, h // 2).getRgb() == inner
+        assert img.pixelColor(w // 2, 1).getRgb() == inner
+
+    # Active/inactive switching and initial state stay in sync.
+    window._set_window_active_style(True)
+    window._update_window_active_style()
+    assert isinstance(central.property("windowActive"), bool)
+    # A dark system theme must not override the forced light palette.
+    # The offscreen platform does not report a color scheme, so only check
+    # platforms with a real style-hints implementation.
+    hints = app.styleHints()
+    if (app.platformName() != "offscreen"
+            and hasattr(hints, "colorScheme")):
+        assert hints.colorScheme() == Qt.ColorScheme.Light
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -2282,6 +2327,9 @@ def main():
 
     # P5: Windows 11 style + QSS checkbox indicator regression
     test_p5_combo_check_indicator_pixels(app)
+
+    # Window boundary border regression
+    test_window_border_visibility(app, window)
 
     window.close()
     app.quit()
