@@ -6,14 +6,15 @@
 
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+    QGraphicsDropShadowEffect, QGraphicsPathItem, QGraphicsScene,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListView, QMainWindow,
     QMessageBox, QProgressBar, QPushButton, QSizeGrip, QSizePolicy,
     QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
 from PySide6.QtGui import (
-    QColor, QDesktopServices, QFontMetrics, QIcon, QPainter, QPen, QPixmap,
-    QStandardItem, QStandardItemModel,
+    QColor, QDesktopServices, QFontMetrics, QIcon, QImage, QPainter,
+    QPainterPath, QPen, QPixmap, QStandardItem, QStandardItemModel,
 )
 from PySide6.QtCore import (
     QEvent, QPoint, QPointF, QRectF, QSettings, QSortFilterProxyModel, Qt,
@@ -265,57 +266,105 @@ class StyledComboBox(QComboBox):
 
 
 class _ShadowContainer(QWidget):
-    """Translucent outer wrapper that paints a soft multi-layer drop shadow.
+    """Translucent outer wrapper that paints a cached true Gaussian drop shadow.
 
-    Painting the shadow directly with QPainter avoids attaching a
-    QGraphicsDropShadowEffect to the window container, which would rasterize
-    child widgets offscreen and soften ClearType fonts on Windows high-DPI
-    displays.
+    Instead of attaching QGraphicsDropShadowEffect directly to window_frame
+    (which forces Qt to rasterize child widgets offscreen and softens ClearType
+    fonts on Windows high-DPI displays), the Gaussian blur is rendered once per
+    (size, dpr, active) into a cached QPixmap via an offscreen QGraphicsScene
+    and blitted behind window_frame.
     """
 
-    SHADOW_MARGINS = (10, 8, 10, 12)  # left, top, right, bottom
-    SHADOW_STEPS = 10
+    SHADOW_MARGINS = (18, 12, 18, 20)  # left, top, right, bottom
     CORNER_RADIUS = 8.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._frame = None
         self._active = True
+        self._shadow_cache_key = None
+        self._shadow_pixmap = None
         self.setObjectName('centralWidget')
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
     def set_frame(self, frame):
         self._frame = frame
+        self._shadow_cache_key = None
 
     def set_active(self, active):
         active = bool(active)
         if self._active != active:
             self._active = active
+            self._shadow_cache_key = None
             self.update()
+
+    def _ensure_shadow_pixmap(self, frame_rect):
+        w, h = self.width(), self.height()
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        key = (w, h, round(dpr, 2), self._active,
+               frame_rect.x(), frame_rect.y(),
+               frame_rect.width(), frame_rect.height())
+        if self._shadow_cache_key == key and self._shadow_pixmap is not None:
+            return self._shadow_pixmap
+
+        img = QImage(
+            max(1, int(round(w * dpr))),
+            max(1, int(round(h * dpr))),
+            QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(Qt.GlobalColor.transparent)
+
+        scene = QGraphicsScene(0, 0, w, h)
+        path = QPainterPath()
+        path.addRoundedRect(frame_rect, self.CORNER_RADIUS, self.CORNER_RADIUS)
+        item = QGraphicsPathItem(path)
+        item.setPen(Qt.PenStyle.NoPen)
+        item.setBrush(QColor(15, 23, 42, 255))
+
+        effect = QGraphicsDropShadowEffect()
+        if self._active:
+            effect.setBlurRadius(18.0)
+            effect.setOffset(0.0, 4.0)
+            effect.setColor(QColor(15, 23, 42, 95))
+        else:
+            effect.setBlurRadius(14.0)
+            effect.setOffset(0.0, 2.5)
+            effect.setColor(QColor(15, 23, 42, 50))
+        item.setGraphicsEffect(effect)
+        scene.addItem(item)
+
+        painter = QPainter(img)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            scene.render(painter, QRectF(0, 0, w, h), QRectF(0, 0, w, h))
+            # Clear the interior behind window_frame so only the soft outer
+            # Gaussian shadow remains and never bleeds through rounded corners.
+            inner_path = QPainterPath()
+            inner_path.addRoundedRect(
+                frame_rect.adjusted(1.0, 1.0, -1.0, -1.0),
+                max(0.0, self.CORNER_RADIUS - 1.0),
+                max(0.0, self.CORNER_RADIUS - 1.0))
+            painter.setCompositionMode(
+                QPainter.CompositionMode.CompositionMode_Clear)
+            painter.fillPath(inner_path, Qt.GlobalColor.transparent)
+        finally:
+            painter.end()
+
+        self._shadow_pixmap = QPixmap.fromImage(img)
+        self._shadow_cache_key = key
+        return self._shadow_pixmap
 
     def paintEvent(self, event):
         if self._frame is None:
             return
         frame_rect = QRectF(self._frame.geometry())
-        if frame_rect.isEmpty():
+        if frame_rect.isEmpty() or self.width() <= 0 or self.height() <= 0:
             return
 
+        shadow = self._ensure_shadow_pixmap(frame_rect)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
         try:
-            peak = 16 if self._active else 10
-            steps = self.SHADOW_STEPS
-            bounds = QRectF(self.rect())
-            for step in range(steps, 0, -1):
-                t = (steps - step + 1) / steps
-                alpha = max(1, int(round(peak * (t * t))))
-                dy = min(2.0, step * 0.25)
-                rect = frame_rect.adjusted(-step, -step + dy, step, step + dy)
-                rect = rect.intersected(bounds)
-                radius = self.CORNER_RADIUS + step * 0.5
-                painter.setBrush(QColor(15, 23, 42, alpha))
-                painter.drawRoundedRect(rect, radius, radius)
+            painter.drawPixmap(0, 0, shadow)
         finally:
             painter.end()
 
@@ -417,6 +466,15 @@ class Application(QMainWindow):  # QWidget):
     # Construct me
     def __init__(self, restore_settings=True):
         super().__init__()
+        # Force Qt Light color scheme so native controls (checkboxes, disabled
+        # icons, dialogs) match our light APP_QSS even when macOS/Windows is in
+        # Dark Mode.
+        app_instance = QApplication.instance()
+        if app_instance is not None:
+            hints = app_instance.styleHints()
+            if hasattr(hints, 'setColorScheme'):
+                hints.setColorScheme(Qt.ColorScheme.Light)
+
         self._settings = (QSettings('stdf-reader', 'stdf-reader-gui')
                           if restore_settings else None)
         self._last_dir = ''
@@ -474,9 +532,12 @@ class Application(QMainWindow):  # QWidget):
         self.window_title_img.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-        self.button_close = QPushButton(qta.icon('mdi.window-close'), '')
-        self.button_about = QPushButton(qta.icon('mdi.window-maximize'), '')
-        self.button_mini = QPushButton(qta.icon('mdi.window-minimize'), '')
+        self.button_close = QPushButton(
+            qta.icon('mdi.window-close', color='#0F172A'), '')
+        self.button_about = QPushButton(
+            qta.icon('mdi.window-maximize', color='#0F172A'), '')
+        self.button_mini = QPushButton(
+            qta.icon('mdi.window-minimize', color='#0F172A'), '')
         for button in (self.button_close, self.button_about, self.button_mini):
             button.setFixedSize(26, 26)
             button.setToolTip('')
@@ -731,7 +792,7 @@ class Application(QMainWindow):  # QWidget):
     # Tab for data analysis
     def tab_data_analysis(self):
         layout = QVBoxLayout()
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
         layout.addWidget(self.generate_summary_button)
         layout.addWidget(self.select_test_menu)
@@ -752,7 +813,7 @@ class Application(QMainWindow):  # QWidget):
     # Tab for data correlation
     def tab_data_correlation(self):
         layout = QVBoxLayout()
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
         button_row = QHBoxLayout()
         button_row.setSpacing(8)
@@ -769,7 +830,7 @@ class Application(QMainWindow):  # QWidget):
     # Tab for ATDF / export & extract
     def tab_atdf(self):
         layout = QVBoxLayout()
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
         export_row = QHBoxLayout()
         export_row.setSpacing(8)
@@ -787,7 +848,7 @@ class Application(QMainWindow):  # QWidget):
     # Tab for tools
     def tab_tools(self):
         layout = QVBoxLayout()
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
         layout.addWidget(self.select_test_for_subcsv_menu)
         tools_row = QHBoxLayout()
@@ -801,7 +862,7 @@ class Application(QMainWindow):  # QWidget):
     # Main interface method
     def main_window(self):
         self.setMinimumSize(820, 420)
-        self.resize(880, 464)
+        self.resize(896, 476)
         self.setWindowTitle('STDF Reader ' + Version)
 
         self.title_bar = TitleBar()
@@ -819,8 +880,8 @@ class Application(QMainWindow):  # QWidget):
         steps_layout.setSpacing(10)
 
         step_1_layout = QVBoxLayout()
-        step_1_layout.setContentsMargins(10, 10, 10, 8)
-        step_1_layout.setSpacing(6)
+        step_1_layout.setContentsMargins(4, 6, 4, 4)
+        step_1_layout.setSpacing(4)
         step_1_checks = QHBoxLayout()
         step_1_checks.setSpacing(12)
         step_1_checks.addWidget(self.ignore_TNUM_toggle)
@@ -834,8 +895,8 @@ class Application(QMainWindow):  # QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         step_2_layout = QVBoxLayout()
-        step_2_layout.setContentsMargins(10, 10, 10, 8)
-        step_2_layout.setSpacing(6)
+        step_2_layout.setContentsMargins(4, 6, 4, 4)
+        step_2_layout.setSpacing(4)
         cherry_row = QHBoxLayout()
         cherry_row.setSpacing(8)
         cherry_row.addWidget(self.cherry_pick_toggle)
@@ -935,7 +996,10 @@ class Application(QMainWindow):  # QWidget):
             '''QPushButton{background:#6DDF6D;border-radius:5px;border:none;padding:0;}QPushButton:hover{background:green;}''')
 
         self.setStyleSheet(APP_QSS)
-        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)  # 隐藏边框
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)  # 隐藏边框并禁用 macOS 重复外框阴影
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.center()
 
@@ -2357,6 +2421,9 @@ def main():
                         format='%(asctime)s - %(levelname)s - %(message)s')
     sys.excepthook = MyExceptHook.handle_exception
     app = QApplication(sys.argv)
+    hints = app.styleHints()
+    if hasattr(hints, 'setColorScheme'):
+        hints.setColorScheme(Qt.ColorScheme.Light)
     nice = Application()
     sys.exit(app.exec())
 

@@ -2204,6 +2204,7 @@ def test_p4_s2s_error_recovery(app, window):
 
 def test_window_shadow_and_border(app, window):
     assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    assert window.windowFlags() & Qt.WindowType.NoDropShadowWindowHint
     central = window.centralWidget()
     assert isinstance(central, gui._ShadowContainer), type(central)
     assert hasattr(window, "window_frame")
@@ -2227,21 +2228,33 @@ def test_window_shadow_and_border(app, window):
         return img
 
     active_img = _render_shadow(True)
+    cached_pixmap = central._shadow_pixmap
+    assert cached_pixmap is not None
+    # Re-rendering at the same size/state reuses the cached Gaussian pixmap.
+    _render_shadow(True)
+    assert central._shadow_pixmap is cached_pixmap
+
     inactive_img = _render_shadow(False)
-    # Outer corner stays transparent; perimeter around window_frame paints a
-    # soft dark shadow that is stronger when active than inactive.
+    # All four outer window boundaries fade smoothly to alpha == 0 (no hard clip).
     assert active_img.pixelColor(0, 0).alpha() == 0
-    below_active = active_img.pixelColor(fg.center().x(), fg.bottom() + 2)
-    right_active = active_img.pixelColor(fg.right() + 2, fg.center().y())
-    top_active = active_img.pixelColor(fg.center().x(), fg.top() - 2)
+    assert active_img.pixelColor(fg.center().x(), 0).alpha() == 0
+    assert active_img.pixelColor(fg.center().x(), central.height() - 1).alpha() == 0
+    assert active_img.pixelColor(0, fg.center().y()).alpha() == 0
+    assert active_img.pixelColor(central.width() - 1, fg.center().y()).alpha() == 0
+
+    # Gaussian gradient decays smoothly outward and is stronger when active.
+    below_near = active_img.pixelColor(fg.center().x(), fg.bottom() + 2)
+    below_mid = active_img.pixelColor(fg.center().x(), fg.bottom() + 8)
+    right_near = active_img.pixelColor(fg.right() + 2, fg.center().y())
+    top_near = active_img.pixelColor(fg.center().x(), fg.top() - 2)
     below_inactive = inactive_img.pixelColor(fg.center().x(), fg.bottom() + 2)
-    assert below_active.alpha() >= 25, below_active.getRgb()
-    assert right_active.alpha() >= 20, right_active.getRgb()
-    assert top_active.alpha() >= 15, top_active.getRgb()
-    assert below_active.alpha() > below_inactive.alpha() > 0, (
-        below_active.alpha(), below_inactive.alpha())
-    assert below_active.red() <= 45 and below_active.green() <= 55, \
-        below_active.getRgb()
+    assert below_near.alpha() >= 45, below_near.getRgb()
+    assert below_near.alpha() > below_mid.alpha() > 0, (
+        below_near.alpha(), below_mid.alpha())
+    assert right_near.alpha() >= 20, right_near.getRgb()
+    assert top_near.alpha() >= 6, top_near.getRgb()
+    assert below_near.alpha() > below_inactive.alpha() > 0, (
+        below_near.alpha(), below_inactive.alpha())
 
     # ActivationChange helper keeps windowActive property in sync without error.
     window._update_window_active_style()
