@@ -69,12 +69,15 @@ QMainWindow {
 QWidget#centralWidget {
     background: #F8FAFC;
     color: #0F172A;
-    border: 1px solid #CBD5E1;
+    border: 1px solid #94A3B8;
     font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
+QWidget#centralWidget[windowActive="false"] {
+    border-color: #CBD5E1;
+}
 QWidget#titleBar {
-    background: #FFFFFF;
-    border-bottom: 1px solid #E2E8F0;
+    background: #F1F5F9;
+    border-bottom: 1px solid #CBD5E1;
 }
 QLabel#windowTitle {
     color: #0F172A;
@@ -345,6 +348,15 @@ class Application(QMainWindow):  # QWidget):
     # Construct me
     def __init__(self, restore_settings=True):
         super().__init__()
+        # Force Qt Light color scheme so native controls (checkboxes, disabled
+        # icons, dialogs) match our light APP_QSS even when macOS/Windows is in
+        # Dark Mode.
+        app_instance = QApplication.instance()
+        if app_instance is not None:
+            hints = app_instance.styleHints()
+            if hasattr(hints, 'setColorScheme'):
+                hints.setColorScheme(Qt.ColorScheme.Light)
+
         self._settings = (QSettings('stdf-reader', 'stdf-reader-gui')
                           if restore_settings else None)
         self._last_dir = ''
@@ -402,9 +414,12 @@ class Application(QMainWindow):  # QWidget):
         self.window_title_img.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
-        self.button_close = QPushButton(qta.icon('mdi.window-close'), '')
-        self.button_about = QPushButton(qta.icon('mdi.window-maximize'), '')
-        self.button_mini = QPushButton(qta.icon('mdi.window-minimize'), '')
+        self.button_close = QPushButton(
+            qta.icon('mdi.window-close', color='#0F172A'), '')
+        self.button_about = QPushButton(
+            qta.icon('mdi.window-maximize', color='#0F172A'), '')
+        self.button_mini = QPushButton(
+            qta.icon('mdi.window-minimize', color='#0F172A'), '')
         for button in (self.button_close, self.button_about, self.button_mini):
             button.setFixedSize(26, 26)
             button.setToolTip('')
@@ -828,6 +843,7 @@ class Application(QMainWindow):  # QWidget):
         central = QWidget()
         central.setObjectName('centralWidget')
         central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        central.setProperty('windowActive', True)
         root_layout = QVBoxLayout(central)
         root_layout.setContentsMargins(10, 8, 10, 10)
         root_layout.setSpacing(8)
@@ -851,6 +867,28 @@ class Application(QMainWindow):  # QWidget):
 
         # Window settings
         self.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_window_active_style()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange:
+            self._update_window_active_style()
+
+    def _update_window_active_style(self):
+        self._set_window_active_style(self.isActiveWindow())
+
+    def _set_window_active_style(self, active):
+        central = self.centralWidget()
+        if central is None:
+            return
+        central.setProperty('windowActive', bool(active))
+        style = central.style()
+        style.unpolish(central)
+        style.polish(central)
+        central.update()
 
     def aboutecho(self):
         QMessageBox.information(
@@ -2250,6 +2288,9 @@ def main():
                         format='%(asctime)s - %(levelname)s - %(message)s')
     sys.excepthook = MyExceptHook.handle_exception
     app = QApplication(sys.argv)
+    hints = app.styleHints()
+    if hasattr(hints, 'setColorScheme'):
+        hints.setColorScheme(Qt.ColorScheme.Light)
     nice = Application()
     sys.exit(app.exec())
 
