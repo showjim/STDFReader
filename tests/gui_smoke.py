@@ -2202,6 +2202,27 @@ def test_p4_s2s_error_recovery(app, window):
         window.generate_heatmap_button.setEnabled(False)
 
 
+def test_window_border_visibility(app, window):
+    # Light-theme boundary is a plain 1px border on the opaque central widget:
+    # no translucent top-level surface, no shadow margins or cached pixmap.
+    assert "border: 1px solid #CBD5E1;" in gui.APP_QSS
+    assert not window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    central = window.centralWidget()
+    app.processEvents()
+    img = QImage(central.size(), QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    central.render(img)
+    w, h = central.width(), central.height()
+    border = (203, 213, 225, 255)
+    inner = (248, 250, 252, 255)
+    assert img.pixelColor(0, h // 2).getRgb() == border
+    assert img.pixelColor(w - 1, h // 2).getRgb() == border
+    assert img.pixelColor(w // 2, 0).getRgb() == border
+    assert img.pixelColor(w // 2, h - 1).getRgb() == border
+    assert img.pixelColor(1, h // 2).getRgb() == inner
+    assert img.pixelColor(w // 2, 1).getRgb() == inner
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -2282,6 +2303,9 @@ def main():
 
     # P5: Windows 11 style + QSS checkbox indicator regression
     test_p5_combo_check_indicator_pixels(app)
+
+    # Window boundary border regression
+    test_window_border_visibility(app, window)
 
     window.close()
     app.quit()

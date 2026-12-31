@@ -69,6 +69,7 @@ QMainWindow {
 QWidget#centralWidget {
     background: #F8FAFC;
     color: #0F172A;
+    border: 1px solid #CBD5E1;
     font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 QWidget#titleBar {
