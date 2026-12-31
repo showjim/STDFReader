@@ -64,16 +64,33 @@ ICON_TOOL_ACTIVE = '#0F172A'
 
 APP_QSS = """
 QMainWindow {
-    background: #F8FAFC;
+    background: transparent;
 }
-QWidget#centralWidget {
+QDialog {
     background: #F8FAFC;
     color: #0F172A;
     font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
+QWidget#centralWidget {
+    background: transparent;
+    color: #0F172A;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+QFrame#windowFrame {
+    background: #F8FAFC;
+    color: #0F172A;
+    border: 1px solid #94A3B8;
+    border-radius: 8px;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+QFrame#windowFrame[windowActive="false"] {
+    border-color: #CBD5E1;
+}
 QWidget#titleBar {
-    background: #FFFFFF;
-    border-bottom: 1px solid #E2E8F0;
+    background: #F1F5F9;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+    border-bottom: 1px solid #CBD5E1;
 }
 QLabel#windowTitle {
     color: #0F172A;
@@ -245,6 +262,62 @@ class StyledComboBox(QComboBox):
         self._arrow_label.move(self.width() - 20,
                                (self.height() - 16) // 2)
         self._arrow_label.raise_()
+
+
+class _ShadowContainer(QWidget):
+    """Translucent outer wrapper that paints a soft multi-layer drop shadow.
+
+    Painting the shadow directly with QPainter avoids attaching a
+    QGraphicsDropShadowEffect to the window container, which would rasterize
+    child widgets offscreen and soften ClearType fonts on Windows high-DPI
+    displays.
+    """
+
+    SHADOW_MARGINS = (10, 8, 10, 12)  # left, top, right, bottom
+    SHADOW_STEPS = 10
+    CORNER_RADIUS = 8.0
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._frame = None
+        self._active = True
+        self.setObjectName('centralWidget')
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    def set_frame(self, frame):
+        self._frame = frame
+
+    def set_active(self, active):
+        active = bool(active)
+        if self._active != active:
+            self._active = active
+            self.update()
+
+    def paintEvent(self, event):
+        if self._frame is None:
+            return
+        frame_rect = QRectF(self._frame.geometry())
+        if frame_rect.isEmpty():
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        try:
+            peak = 16 if self._active else 10
+            steps = self.SHADOW_STEPS
+            bounds = QRectF(self.rect())
+            for step in range(steps, 0, -1):
+                t = (steps - step + 1) / steps
+                alpha = max(1, int(round(peak * (t * t))))
+                dy = min(2.0, step * 0.25)
+                rect = frame_rect.adjusted(-step, -step + dy, step, step + dy)
+                rect = rect.intersected(bounds)
+                radius = self.CORNER_RADIUS + step * 0.5
+                painter.setBrush(QColor(15, 23, 42, alpha))
+                painter.drawRoundedRect(rect, radius, radius)
+        finally:
+            painter.end()
 
 
 class TitleBar(QWidget):
@@ -728,7 +801,7 @@ class Application(QMainWindow):  # QWidget):
     # Main interface method
     def main_window(self):
         self.setMinimumSize(820, 420)
-        self.resize(860, 440)
+        self.resize(880, 464)
         self.setWindowTitle('STDF Reader ' + Version)
 
         self.title_bar = TitleBar()
@@ -746,7 +819,7 @@ class Application(QMainWindow):  # QWidget):
         steps_layout.setSpacing(10)
 
         step_1_layout = QVBoxLayout()
-        step_1_layout.setContentsMargins(10, 12, 10, 10)
+        step_1_layout.setContentsMargins(10, 10, 10, 8)
         step_1_layout.setSpacing(6)
         step_1_checks = QHBoxLayout()
         step_1_checks.setSpacing(12)
@@ -761,7 +834,7 @@ class Application(QMainWindow):  # QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         step_2_layout = QVBoxLayout()
-        step_2_layout.setContentsMargins(10, 12, 10, 10)
+        step_2_layout.setContentsMargins(10, 10, 10, 8)
         step_2_layout.setSpacing(6)
         cherry_row = QHBoxLayout()
         cherry_row.setSpacing(8)
@@ -824,17 +897,34 @@ class Application(QMainWindow):  # QWidget):
         status_layout.addWidget(
             self.size_grip, 0, Qt.AlignmentFlag.AlignBottom)
 
-        central = QWidget()
-        central.setObjectName('centralWidget')
-        central.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(10, 8, 10, 10)
-        root_layout.setSpacing(8)
-        root_layout.addWidget(self.title_bar)
-        root_layout.addLayout(steps_layout)
-        root_layout.addWidget(self.tabs, 1)
-        root_layout.addLayout(info_layout)
-        root_layout.addLayout(status_layout)
+        central = _ShadowContainer(self)
+        self.window_frame = QFrame(central)
+        self.window_frame.setObjectName('windowFrame')
+        self.window_frame.setProperty('windowActive', True)
+        self.window_frame.setAttribute(
+            Qt.WidgetAttribute.WA_StyledBackground, True)
+        central.set_frame(self.window_frame)
+
+        outer_layout = QVBoxLayout(central)
+        outer_layout.setContentsMargins(*_ShadowContainer.SHADOW_MARGINS)
+        outer_layout.setSpacing(0)
+        outer_layout.addWidget(self.window_frame)
+
+        frame_layout = QVBoxLayout(self.window_frame)
+        frame_layout.setContentsMargins(1, 1, 1, 1)
+        frame_layout.setSpacing(0)
+        frame_layout.addWidget(self.title_bar)
+
+        body = QWidget(self.window_frame)
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(10, 6, 10, 8)
+        body_layout.setSpacing(6)
+        body_layout.addLayout(steps_layout)
+        body_layout.addWidget(self.tabs, 1)
+        body_layout.addLayout(info_layout)
+        body_layout.addLayout(status_layout)
+        frame_layout.addWidget(body, 1)
+
         self.setCentralWidget(central)
 
         self.button_close.setStyleSheet(
@@ -846,10 +936,28 @@ class Application(QMainWindow):  # QWidget):
 
         self.setStyleSheet(APP_QSS)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)  # 隐藏边框
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.center()
 
         # Window settings
         self.show()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange:
+            self._update_window_active_style()
+
+    def _update_window_active_style(self):
+        active = self.isActiveWindow()
+        if hasattr(self, 'window_frame'):
+            self.window_frame.setProperty('windowActive', active)
+            style = self.window_frame.style()
+            style.unpolish(self.window_frame)
+            style.polish(self.window_frame)
+            self.window_frame.update()
+        central = self.centralWidget()
+        if isinstance(central, _ShadowContainer):
+            central.set_active(active)
 
     def aboutecho(self):
         QMessageBox.information(

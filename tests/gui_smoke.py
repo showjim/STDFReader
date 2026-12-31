@@ -2202,6 +2202,54 @@ def test_p4_s2s_error_recovery(app, window):
         window.generate_heatmap_button.setEnabled(False)
 
 
+def test_window_shadow_and_border(app, window):
+    assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    central = window.centralWidget()
+    assert isinstance(central, gui._ShadowContainer), type(central)
+    assert hasattr(window, "window_frame")
+    assert window.window_frame.objectName() == "windowFrame"
+    assert window.window_frame.isAncestorOf(window.title_bar)
+    assert window.window_frame.graphicsEffect() is None, \
+        "window_frame must not use QGraphicsEffect (blurs Windows ClearType)"
+
+    left, top, right, bottom = gui._ShadowContainer.SHADOW_MARGINS
+    app.processEvents()
+    fg = window.window_frame.geometry()
+    assert fg.left() == left and fg.top() == top, fg
+    assert central.width() - (fg.right() + 1) == right, (central.width(), fg)
+    assert central.height() - (fg.bottom() + 1) == bottom, (central.height(), fg)
+
+    def _render_shadow(active):
+        central.set_active(active)
+        img = QImage(central.size(), QImage.Format.Format_ARGB32)
+        img.fill(Qt.GlobalColor.transparent)
+        central.render(img)
+        return img
+
+    active_img = _render_shadow(True)
+    inactive_img = _render_shadow(False)
+    # Outer corner stays transparent; perimeter around window_frame paints a
+    # soft dark shadow that is stronger when active than inactive.
+    assert active_img.pixelColor(0, 0).alpha() == 0
+    below_active = active_img.pixelColor(fg.center().x(), fg.bottom() + 2)
+    right_active = active_img.pixelColor(fg.right() + 2, fg.center().y())
+    top_active = active_img.pixelColor(fg.center().x(), fg.top() - 2)
+    below_inactive = inactive_img.pixelColor(fg.center().x(), fg.bottom() + 2)
+    assert below_active.alpha() >= 25, below_active.getRgb()
+    assert right_active.alpha() >= 20, right_active.getRgb()
+    assert top_active.alpha() >= 15, top_active.getRgb()
+    assert below_active.alpha() > below_inactive.alpha() > 0, (
+        below_active.alpha(), below_inactive.alpha())
+    assert below_active.red() <= 45 and below_active.green() <= 55, \
+        below_active.getRgb()
+
+    # ActivationChange helper keeps windowActive property in sync without error.
+    window._update_window_active_style()
+    assert isinstance(window.window_frame.property("windowActive"), bool)
+    central.set_active(True)
+    window.window_frame.setProperty("windowActive", True)
+
+
 def main():
     app = gui.QApplication([])
     expected = os.environ.get("EXPECTED_QT_PLATFORM")
@@ -2282,6 +2330,9 @@ def main():
 
     # P5: Windows 11 style + QSS checkbox indicator regression
     test_p5_combo_check_indicator_pixels(app)
+
+    # Window outer shadow & rounded border regression
+    test_window_shadow_and_border(app, window)
 
     window.close()
     app.quit()
