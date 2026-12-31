@@ -30,11 +30,11 @@ python -m build                    # dist/*.whl + *.tar.gz
 pyinstaller --onefile --icon=./img/icon.ico STDF_Reader_GUI.py
 
 # No pytest/unittest suite; tests/gui_smoke.py is the headless GUI smoke test.
-# CI (on tags `V*` and workflow_dispatch) smoke-tests on Python 3.11/3.13/3.14:
+# PR CI (.github/workflows/test.yml, on pull_request) smoke-tests on Python 3.11/3.13/3.14:
 pip install -e ".[gui]" && stdf-reader --help
 QT_QPA_PLATFORM=offscreen EXPECTED_QT_PLATFORM=offscreen python tests/gui_smoke.py
 stdf-reader extract-record sample_stdf/demofile.stdf --type MIR
-# then builds the Windows exe on Python 3.11.
+# Release CI (.github/workflows/python-app.yml, on tags `V*` and workflow_dispatch) builds the Windows exe on Python 3.11.
 ```
 
 Sample STDF inputs are in [sample_stdf/](sample_stdf/) (`a595.stdf`, `demofile.stdf`, `lot2.stdf`, `lot3.stdf`). There is no pytest/unittest setup.
@@ -67,6 +67,6 @@ When changing the CSV format, update both the writer in `FileRead.py` and the 16
 - **GUI structure.** Report/statistics logic lives in `analysis.py`; `gui.py` uses explicit PySide6 imports (no wildcard imports) and delegates reporting to `analysis.py`. The former unreachable reference-code blocks have been removed. Long-running conversions/reports run through `Application._start_task()` and `Threads.py`, and plots open a non-modal `PlotDialog` built with the matplotlib object-oriented API (no runtime `matplotlib.use()` or `plt.show()`).
 - **STDF record handling** special cases matter: `EXEC_TYP` (`93000` vs IG-XL) changes PMR field usage; MPR records fan out into multiple pseudo-tests; duplicate test instances get `_AppearedN` suffixes; `ignore_tnum` sets all test numbers to `0`, `ignore_chnum` drops the third whitespace token of a test name. Preserve these when touching `MyTestResultProfiler.after_send`.
 - **Logging**: CLI logs to `%LOCALAPPDATA%/stdf-reader/app.log` (or `~/.stdf-reader/app.log`); GUI logs to `app.log` beside the script (`sys._MEIPASS` when frozen).
-- **Versioning/release**: bump `stdf_reader/__init__.py:__version__`, tag `V*`, and both GitHub workflows run — `python-app.yml` smoke-tests and builds a Windows exe, `publish.yml` builds and publishes to PyPI via trusted publishing.
+- **Versioning/release**: PR pushes run `test.yml` (Python 3.11/3.13/3.14 smoke tests). For releases, bump `stdf_reader/__init__.py:__version__`, tag `V*`, and both release workflows run — `python-app.yml` builds and publishes the Windows exe ZIP, `publish.yml` builds and publishes to PyPI via trusted publishing.
 - `.gitignore` excludes data artifacts (`*.stdf`, `*.csv`, `*.xlsx`, `*.pdf`, `*.log`) so newly generated outputs won't show in `git status`; `sample_stdf/*.stdf` and `requirements.txt` are explicitly whitelisted because CI depends on them.
 - **Implementation plans**: whenever generating an implementation plan for this repository (even if also created as an agent artifact), always write/copy it into the project under `docs/superpowers/plans/YYYY-MM-DD-<topic>.md` so cross-tool agents (e.g., Claude Code) can read it directly.
